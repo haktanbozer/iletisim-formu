@@ -6,6 +6,8 @@
 (function () {
     'use strict';
 
+    const confettiUrl = document.currentScript?.dataset.confetti || '';
+
     /* ==========================================================================
        1) Tema Yönetimi (Dark / Light)
        ========================================================================== */
@@ -120,6 +122,9 @@
         'Mesaj en az 10 karakter olmalıdır.': { en: 'Message must be at least 10 characters long.' },
         'Geçerli bir telefon numarası girin.': { en: 'Please enter a valid phone number.' },
         'Devam edebilmek için IP adresinizin bu formda kaydedilmesini onaylamalısınız.': { en: 'To continue, you must agree that your IP address will be stored for this form.' },
+        'Girdiğiniz bilgiler izin verilen uzunluğu aşıyor. Lütfen kısaltıp tekrar deneyin.': { en: 'Some of the fields are too long. Please shorten them and try again.' },
+        'Güvenlik doğrulaması (Captcha) başarısız oldu. Lütfen tekrar deneyin.': { en: 'Captcha verification failed. Please try again.' },
+        'Mesajınız gönderilirken bir sunucu hatası oluştu. Lütfen biraz sonra tekrar deneyin.': { en: 'A server error occurred while sending your message. Please try again later.' },
         'Güvenlik doğrulaması (CSRF) başarısız oldu. Lütfen sayfayı yenileyip tekrar deneyin.': { en: 'Security verification failed. Please refresh the page and try again.' }
     };
 
@@ -402,7 +407,6 @@
             preferredCountries: ["tr", "us", "gb", "de", "fr"],
             nationalMode: true,
             separateDialCode: false,
-            utilsScript: "https://cdn.jsdelivr.net/npm/intl-tel-input@18/build/js/utils.js"
         });
 
         if (!phoneInput.value.trim()) {
@@ -513,6 +517,12 @@
         });
     });
 
+    function escapeHtml(value) {
+        const span = document.createElement('span');
+        span.textContent = String(value);
+        return span.innerHTML;
+    }
+
     // Alert bildirimlerini dinamik oluştur
     function showAlert(type, content) {
         if (!alertContainer) return;
@@ -526,7 +536,7 @@
                             <div class="success-icon"></div>
                         </div>
                         <div class="success-title">${dict.success_title}</div>
-                        <div class="success-text">${content}</div>
+                        <div class="success-text">${escapeHtml(content)}</div>
                     </div>
                 </div>
             `;
@@ -536,10 +546,10 @@
             if (Array.isArray(content)) {
                 content.forEach(msg => {
                     const transMsg = (currentLang === 'en' && errorMap[msg]?.en) ? errorMap[msg].en : msg;
-                    listHtml += `<li class="error-item">${transMsg}</li>`;
+                    listHtml += `<li class="error-item">${escapeHtml(transMsg)}</li>`;
                 });
             } else {
-                listHtml = `<li class="error-item">${content}</li>`;
+                listHtml = `<li class="error-item">${escapeHtml(content)}</li>`;
             }
 
             alertContainer.innerHTML = `
@@ -556,6 +566,13 @@
     function clearAlerts() {
         if (alertContainer) {
             alertContainer.innerHTML = '';
+        }
+    }
+
+    // Turnstile belirteci tek kullanımlıktır; her gönderimden sonra yenisi alınır
+    function resetTurnstile() {
+        if (window.turnstile && document.querySelector('.cf-turnstile')) {
+            window.turnstile.reset();
         }
     }
 
@@ -589,6 +606,7 @@
             .then(data => {
                 submitBtn.classList.remove('is-loading');
                 updateSubmitState();
+                resetTurnstile();
 
                 if (data.success) {
                     showAlert('success', data.message || 'Mesajınız başarıyla gönderildi.');
@@ -606,6 +624,7 @@
             .catch(err => {
                 submitBtn.classList.remove('is-loading');
                 updateSubmitState();
+                resetTurnstile();
                 showAlert('error', 'İstek iletilirken bir bağlantı hatası oluştu. Lütfen tekrar deneyin.');
             });
         });
@@ -614,7 +633,19 @@
     /* ==========================================================================
        9) Konfeti Kutlama Efekti (Canvas Confetti)
        ========================================================================== */
+    // Kütüphane yalnızca başarılı gönderimde indirilir
     function fireConfetti() {
+        if (typeof window.confetti === 'function') {
+            burstConfetti();
+        } else if (confettiUrl) {
+            const script = document.createElement('script');
+            script.src = confettiUrl;
+            script.onload = burstConfetti;
+            document.head.appendChild(script);
+        }
+    }
+
+    function burstConfetti() {
         if (typeof window.confetti !== 'function') return;
 
         // Merkezden canlı patlama

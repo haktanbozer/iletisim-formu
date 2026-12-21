@@ -3,18 +3,30 @@
  * install.php - Turnkey Web Kurulum Sihirbazı (Zero-Config Installer)
  * Web İletişim Formu için Tek Tıkla Otomatik Kurulum ve SMTP Doğrulama
  * 
- * Güvenlik: Kurulum tamamlandığında installed.lock dosyası oluşturulur ve yeniden çalıştırma kilitlenir.
+ * Güvenlik:
+ *  - .env veya installed.lock varsa sihirbaz kilitlidir (manuel kurulum dahil).
+ *  - Kurulum için storage/install-key.php içindeki anahtar gerekir; bu dosyayı
+ *    yalnızca sunucuya FTP / Dosya Yöneticisi ile erişebilen kişi okuyabilir.
  */
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/src/Config.php';
+require_once __DIR__ . '/src/Security.php';
+
+use App\Config;
+use App\Security;
+
 header('Content-Type: text/html; charset=utf-8');
+header('Cache-Control: no-store');
+Security::sendHeaders();
 
 $lockFile = __DIR__ . '/installed.lock';
-$envFile  = __DIR__ . '/.env';
+$envFile  = Config::envPath();
 
 // 1. Kurulum zaten yapılmışsa sihirbazı kilitle
-if (file_exists($lockFile)) {
+if (file_exists($lockFile) || file_exists($envFile)) {
+    http_response_code(403);
     ?>
     <!DOCTYPE html>
     <html lang="tr">
@@ -22,7 +34,7 @@ if (file_exists($lockFile)) {
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <title>Sistem Zaten Kurulu — İletişim Formu</title>
-        <script src="https://cdn.tailwindcss.com"></script>
+        <link rel="stylesheet" href="assets/css/install.css">
     </head>
     <body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-4 antialiased">
         <div class="max-w-md w-full bg-slate-900 border border-slate-800 rounded-3xl p-8 shadow-2xl text-center">
@@ -31,7 +43,7 @@ if (file_exists($lockFile)) {
             </div>
             <h1 class="text-2xl font-bold mb-2 tracking-tight">Sistem Zaten Kurulu!</h1>
             <p class="text-slate-400 text-sm mb-6 leading-relaxed">
-                Güvenliğiniz için kurulum sihirbazı kilitlenmiştir. Yeniden kurulum yapmak istiyorsanız ana dizindeki <code class="text-amber-300 bg-slate-800 px-2 py-1 rounded text-xs">installed.lock</code> dosyasını silmeniz gerekir.
+                Güvenliğiniz için kurulum sihirbazı kilitlenmiştir. Yeniden kurulum yapmak istiyorsanız ana dizindeki <code class="text-amber-300 bg-slate-800 px-2 py-1 rounded text-xs">installed.lock</code> ve <code class="text-amber-300 bg-slate-800 px-2 py-1 rounded text-xs">.env</code> dosyalarını silmeniz gerekir.
             </p>
             <div class="space-y-3">
                 <a href="index.php" class="block w-full py-3.5 bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white rounded-xl font-semibold text-sm transition shadow-lg shadow-sky-500/20">
@@ -89,15 +101,29 @@ $requirements = [
 ];
 
 // Storage dizinini hazırla ve yazma iznini test et
-$storageDir = __DIR__ . '/storage';
-if (!is_dir($storageDir)) {
-    @mkdir($storageDir, 0755, true);
-}
+$storageDir = Config::storagePath();
+Security::ensureDir($storageDir);
 $isStorageWritable = is_dir($storageDir) && is_writable($storageDir);
 $requirements['storage']['pass'] = $isStorageWritable;
-$requirements['storage']['current'] = $isStorageWritable ? 'Yazılabilir (OK)' : 'Yazılamıyor (chmod 755 veriniz)';
+$requirements['storage']['current'] = $isStorageWritable ? 'Yazılabilir (OK)' : 'Yazılamıyor (klasöre yazma izni veriniz)';
 
 $allRequirementsPassed = !in_array(false, array_column($requirements, 'pass'), true);
+
+// Tek kullanımlık kurulum anahtarı. Dosya .php olduğu için web'den açılırsa boş sayfa döner.
+$keyFile = $storageDir . '/install-key.php';
+if ($isStorageWritable && !file_exists($keyFile)) {
+    // 'x' kipi: aynı anda gelen isteklerden yalnızca biri dosyayı oluşturur
+    $fp = @fopen($keyFile, 'x');
+    if ($fp !== false) {
+        fwrite($fp, "<?php exit; ?>\n" . bin2hex(random_bytes(16)) . "\n");
+        fclose($fp);
+    }
+}
+$installKey = is_readable($keyFile) ? trim((string)(file($keyFile)[1] ?? '')) : '';
+
+$old = function (string $name, string $default = ''): string {
+    return htmlspecialchars(isset($_POST[$name]) ? Security::input($_POST, $name) : $default, ENT_QUOTES, 'UTF-8');
+};
 
 $errorMsg   = '';
 $successMsg = '';
@@ -107,27 +133,29 @@ $step       = 'form';
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
     if (!$allRequirementsPassed) {
         $errorMsg = 'Lütfen kuruluma devam etmeden önce eksik sistem gereksinimlerini gideriniz.';
+    } elseif (strlen($installKey) !== 32 || !hash_equals($installKey, trim(Security::input($_POST, 'install_key')))) {
+        $errorMsg = 'Kurulum anahtarı hatalı. Anahtarı sunucudaki storage/install-key.php dosyasının ikinci satırından kopyalayınız.';
     } else {
         // Form girdilerini al
-        $smtpHost   = trim($_POST['smtp_host'] ?? '');
-        $smtpPort   = (int)($_POST['smtp_port'] ?? 587);
-        $smtpUser   = trim($_POST['smtp_user'] ?? '');
-        $smtpPass   = trim($_POST['smtp_pass'] ?? '');
-        $smtpSecure = strtolower(trim($_POST['smtp_secure'] ?? 'tls'));
+        $smtpHost   = trim(Security::input($_POST, 'smtp_host'));
+        $smtpPort   = (int)Security::input($_POST, 'smtp_port');
+        $smtpUser   = trim(Security::input($_POST, 'smtp_user'));
+        $smtpPass   = trim(Security::input($_POST, 'smtp_pass'));
+        $smtpSecure = strtolower(trim(Security::input($_POST, 'smtp_secure')));
 
-        $mailFrom     = trim($_POST['mail_from'] ?? '');
+        $mailFrom     = trim(Security::input($_POST, 'mail_from'));
         if (empty($mailFrom)) $mailFrom = $smtpUser;
-        $mailFromName = trim($_POST['mail_from_name'] ?? 'Web İletişim Formu');
+        $mailFromName = trim(Security::input($_POST, 'mail_from_name'));
         if (empty($mailFromName)) $mailFromName = 'Web İletişim Formu';
 
-        $mailTo     = trim($_POST['mail_to'] ?? '');
-        $mailToName = trim($_POST['mail_to_name'] ?? 'Site Yetkilisi');
+        $mailTo     = trim(Security::input($_POST, 'mail_to'));
+        $mailToName = trim(Security::input($_POST, 'mail_to_name'));
         if (empty($mailToName)) $mailToName = 'Site Yetkilisi';
 
         $autoresponder = isset($_POST['autoresponder_enabled']) ? 'true' : 'false';
 
-        $turnstileSiteKey   = trim($_POST['turnstile_site_key'] ?? '');
-        $turnstileSecretKey = trim($_POST['turnstile_secret_key'] ?? '');
+        $turnstileSiteKey   = trim(Security::input($_POST, 'turnstile_site_key'));
+        $turnstileSecretKey = trim(Security::input($_POST, 'turnstile_secret_key'));
         $testEmailGonder    = isset($_POST['test_email_gonder']);
 
         if (empty($smtpHost)) {
@@ -138,6 +166,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
             $errorMsg = 'Lütfen SMTP Parolasını giriniz.';
         } elseif (empty($mailTo) || !filter_var($mailTo, FILTER_VALIDATE_EMAIL)) {
             $errorMsg = 'Lütfen bildirimlerin gideceği geçerli bir Yetkili E-posta Adresi giriniz.';
+        } elseif ($smtpPort < 1 || $smtpPort > 65535) {
+            $errorMsg = 'SMTP portu 1 ile 65535 arasında olmalıdır.';
+        } elseif (!in_array($smtpSecure, ['tls', 'ssl'], true)) {
+            $errorMsg = 'Geçersiz şifreleme seçimi.';
+        } elseif (!filter_var($mailFrom, FILTER_VALIDATE_EMAIL)) {
+            $errorMsg = 'Lütfen geçerli bir Gönderen E-posta adresi giriniz.';
         } else {
             // PHPMailer'ı dahil et
             if (file_exists(__DIR__ . '/vendor/autoload.php')) {
@@ -159,6 +193,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
                     $testMail->Username = $smtpUser;
                     $testMail->Password = $smtpPass;
                     $testMail->CharSet  = 'UTF-8';
+                    $testMail->Timeout  = 15;
 
                     if ($smtpSecure === 'ssl') {
                         $testMail->SMTPSecure = \PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS;
@@ -188,41 +223,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
                             . "# Web İletişim Formu - Konfigürasyon Dosyası\n"
                             . "# Otomatik Kurulum Sihirbazı (install.php) Tarafından Oluşturuldu: " . date('Y-m-d H:i:s') . "\n"
                             . "# ==========================================================================\n\n"
-                            . "SMTP_HOST={$smtpHost}\n"
+                            . 'SMTP_HOST=' . Config::encodeValue($smtpHost) . "\n"
                             . "SMTP_PORT={$smtpPort}\n"
-                            . "SMTP_USER={$smtpUser}\n"
-                            . "SMTP_PASS={$smtpPass}\n"
+                            . 'SMTP_USER=' . Config::encodeValue($smtpUser) . "\n"
+                            . 'SMTP_PASS=' . Config::encodeValue($smtpPass) . "\n"
                             . "SMTP_SECURE={$smtpSecure}\n\n"
-                            . "MAIL_FROM={$mailFrom}\n"
-                            . "MAIL_FROM_NAME=\"{$mailFromName}\"\n\n"
-                            . "MAIL_TO={$mailTo}\n"
-                            . "MAIL_TO_NAME=\"{$mailToName}\"\n\n"
+                            . 'MAIL_FROM=' . Config::encodeValue($mailFrom) . "\n"
+                            . 'MAIL_FROM_NAME=' . Config::encodeValue($mailFromName) . "\n\n"
+                            . 'MAIL_TO=' . Config::encodeValue($mailTo) . "\n"
+                            . 'MAIL_TO_NAME=' . Config::encodeValue($mailToName) . "\n\n"
                             . "# Otomatik Müşteri Teyit E-postası (Autoresponder)\n"
                             . "AUTORESPONDER_ENABLED={$autoresponder}\n\n"
                             . "# Cloudflare Turnstile Bot Koruması (Opsiyonel)\n"
-                            . "TURNSTILE_SITE_KEY={$turnstileSiteKey}\n"
-                            . "TURNSTILE_SECRET_KEY={$turnstileSecretKey}\n";
+                            . 'TURNSTILE_SITE_KEY=' . Config::encodeValue($turnstileSiteKey) . "\n"
+                            . 'TURNSTILE_SECRET_KEY=' . Config::encodeValue($turnstileSecretKey) . "\n\n"
+                            . "# Aylık günlük dosyalarının saklanacağı gün sayısı (0 = silme)\n"
+                            . "LOG_RETENTION_DAYS=0\n";
 
-                @file_put_contents($envFile, $envContent, LOCK_EX);
-
-                // 2. Storage Alt Dizinlerini Hazırla
-                $subDirs = ['logs', 'cache', 'sessions'];
-                foreach ($subDirs as $sd) {
-                    $p = $storageDir . '/' . $sd;
-                    if (!is_dir($p)) {
-                        @mkdir($p, 0755, true);
+                // Dosya en baştan yalnızca sunucu kullanıcısına açık (0600) oluşturulur;
+                // 'x' kipi mevcut bir .env dosyasının üzerine yazılmasını engeller.
+                $oldUmask = umask(0077);
+                $fp = @fopen($envFile, 'x');
+                umask($oldUmask);
+                $envWritten = $fp !== false && fwrite($fp, $envContent) === strlen($envContent);
+                if ($fp !== false) {
+                    fclose($fp);
+                    if (!$envWritten) {
+                        @unlink($envFile);
                     }
-                    @file_put_contents($p . '/.gitkeep', "# keep directory\n");
+                }
+            }
+
+            if ($testSuccess && !$envWritten) {
+                $errorMsg = '.env dosyası oluşturulamadı. Proje klasörüne yazma izni verip tekrar deneyiniz.';
+            } elseif ($testSuccess) {
+                // 2. Storage Alt Dizinlerini Hazırla
+                foreach (['logs', 'cache', 'sessions'] as $sd) {
+                    Security::ensureDir($storageDir . '/' . $sd);
                 }
 
                 // 3. storage/.htaccess dosyasını oluştur (erişim engelleme)
-                @file_put_contents($storageDir . '/.htaccess', "# Storage klasörüne doğrudan web erişimini tamamen engelle\nRequire all denied\n");
+                if (!file_exists($storageDir . '/.htaccess')) {
+                    @file_put_contents($storageDir . '/.htaccess', "# Storage klasörüne doğrudan web erişimini tamamen engelle\nRequire all denied\n");
+                }
 
-                // 4. installed.lock Dosyasını Oluşturarak Sihirbazı Kilitle
-                $lockContent = "Kurulum Tarihi: " . date('Y-m-d H:i:s') . "\n"
-                             . "Kurulum IP: " . ($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1') . "\n"
-                             . "Yetkili E-posta: " . $mailTo . "\n";
-                @file_put_contents($lockFile, $lockContent, LOCK_EX);
+                // 4. Sihirbazı kilitle (.env zaten kilitler, bu ikinci güvencedir) ve anahtarı sil
+                @file_put_contents($lockFile, 'Kurulum Tarihi: ' . date('Y-m-d H:i:s') . "\n", LOCK_EX);
+                @unlink($keyFile);
 
                 $step = 'success';
             }
@@ -236,11 +283,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Web İletişim Formu — Kurulum Sihirbazı</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <style>
-        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
-        body { font-family: 'Plus Jakarta Sans', sans-serif; }
-    </style>
+    <link rel="stylesheet" href="assets/css/install.css">
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-4 sm:p-6 antialiased selection:bg-sky-500 selection:text-white">
 
@@ -332,6 +375,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
             <!-- KURULUM FORMU -->
             <form method="POST" action="" class="bg-slate-900 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
 
+                <!-- KURULUM ANAHTARI -->
+                <div>
+                    <h3 class="text-sm font-bold text-amber-400 uppercase tracking-wider mb-4 flex items-center gap-2">
+                        <span>🔑</span> Kurulum Anahtarı
+                    </h3>
+                    <input type="text" name="install_key" required autocomplete="off" aria-label="Kurulum anahtarı" value="<?php echo $old('install_key'); ?>"
+                        class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm font-mono text-slate-100 placeholder-slate-600 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
+                    <p class="text-xs text-slate-400 mt-2 leading-relaxed">
+                        Sunucunun sahibi olduğunuzu doğrulamak için FTP veya Dosya Yöneticisi ile <code class="text-amber-300 bg-slate-800 px-1.5 py-0.5 rounded">storage/install-key.php</code> dosyasını açıp ikinci satırdaki anahtarı buraya yapıştırın.
+                    </p>
+                </div>
+
                 <!-- 1. BÖLÜM: SMTP BİLGİLERİ -->
                 <div>
                     <h3 class="text-sm font-bold text-sky-400 uppercase tracking-wider mb-4 flex items-center gap-2">
@@ -340,33 +395,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div class="sm:col-span-2">
                             <label class="block text-xs font-semibold text-slate-300 mb-1.5">SMTP Sunucu Adresi (Host) *</label>
-                            <input type="text" name="smtp_host" required placeholder="mail.siteniz.com" value="<?php echo htmlspecialchars($_POST['smtp_host'] ?? 'mail.bozer.com.tr'); ?>"
+                            <input type="text" name="smtp_host" required placeholder="mail.siteniz.com" value="<?php echo $old('smtp_host'); ?>"
                                 class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
                         </div>
 
                         <div>
                             <label class="block text-xs font-semibold text-slate-300 mb-1.5">SMTP Port *</label>
-                            <input type="number" name="smtp_port" required placeholder="587" value="<?php echo htmlspecialchars((string)($_POST['smtp_port'] ?? 587)); ?>"
+                            <input type="number" name="smtp_port" required placeholder="587" value="<?php echo $old('smtp_port', '587'); ?>"
                                 class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
                         </div>
 
                         <div>
                             <label class="block text-xs font-semibold text-slate-300 mb-1.5">Şifreleme (Encryption) *</label>
                             <select name="smtp_secure" class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
-                                <option value="tls" <?php echo (($_POST['smtp_secure'] ?? '') === 'tls') ? 'selected' : ''; ?>>TLS (Port 587 - Önerilen)</option>
-                                <option value="ssl" <?php echo (($_POST['smtp_secure'] ?? '') === 'ssl') ? 'selected' : ''; ?>>SSL (Port 465)</option>
+                                <option value="tls" <?php echo ($old('smtp_secure') === 'tls') ? 'selected' : ''; ?>>TLS (Port 587 - Önerilen)</option>
+                                <option value="ssl" <?php echo ($old('smtp_secure') === 'ssl') ? 'selected' : ''; ?>>SSL (Port 465)</option>
                             </select>
                         </div>
 
                         <div>
                             <label class="block text-xs font-semibold text-slate-300 mb-1.5">SMTP Kullanıcı Adı (E-posta) *</label>
-                            <input type="email" name="smtp_user" required placeholder="bildirim@siteniz.com" value="<?php echo htmlspecialchars($_POST['smtp_user'] ?? 'bildirim@bozer.com.tr'); ?>"
+                            <input type="email" name="smtp_user" required placeholder="bildirim@siteniz.com" value="<?php echo $old('smtp_user'); ?>"
                                 class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
                         </div>
 
                         <div>
                             <label class="block text-xs font-semibold text-slate-300 mb-1.5">SMTP Parolası *</label>
-                            <input type="password" name="smtp_pass" required placeholder="••••••••" value="<?php echo htmlspecialchars($_POST['smtp_pass'] ?? ''); ?>"
+                            <input type="password" name="smtp_pass" required placeholder="••••••••" value="<?php echo $old('smtp_pass'); ?>"
                                 class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
                         </div>
                     </div>
@@ -380,25 +435,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label class="block text-xs font-semibold text-slate-300 mb-1.5">Mesajların Gideceği Yetkili E-posta *</label>
-                            <input type="email" name="mail_to" required placeholder="yetkili@siteniz.com" value="<?php echo htmlspecialchars($_POST['mail_to'] ?? 'haktan@bozer.com.tr'); ?>"
+                            <input type="email" name="mail_to" required placeholder="yetkili@siteniz.com" value="<?php echo $old('mail_to'); ?>"
                                 class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
                         </div>
 
                         <div>
                             <label class="block text-xs font-semibold text-slate-300 mb-1.5">Yetkili Adı / Departman</label>
-                            <input type="text" name="mail_to_name" placeholder="Site Yetkilisi" value="<?php echo htmlspecialchars($_POST['mail_to_name'] ?? 'Site Yetkilisi'); ?>"
+                            <input type="text" name="mail_to_name" placeholder="Site Yetkilisi" value="<?php echo $old('mail_to_name', 'Site Yetkilisi'); ?>"
                                 class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
                         </div>
 
                         <div>
                             <label class="block text-xs font-semibold text-slate-300 mb-1.5">Gönderen E-posta (From)</label>
-                            <input type="email" name="mail_from" placeholder="bildirim@siteniz.com" value="<?php echo htmlspecialchars($_POST['mail_from'] ?? ''); ?>"
+                            <input type="email" name="mail_from" placeholder="bildirim@siteniz.com" value="<?php echo $old('mail_from'); ?>"
                                 class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
                         </div>
 
                         <div>
                             <label class="block text-xs font-semibold text-slate-300 mb-1.5">Gönderen Başlığı (Firma Adı)</label>
-                            <input type="text" name="mail_from_name" placeholder="Web İletişim Formu" value="<?php echo htmlspecialchars($_POST['mail_from_name'] ?? 'Web İletişim Formu'); ?>"
+                            <input type="text" name="mail_from_name" placeholder="Web İletişim Formu" value="<?php echo $old('mail_from_name', 'Web İletişim Formu'); ?>"
                                 class="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 placeholder-slate-600 focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500 transition">
                         </div>
                     </div>
@@ -425,12 +480,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label class="block text-xs font-semibold text-slate-400 mb-1.5">Turnstile Site Key</label>
-                            <input type="text" name="turnstile_site_key" placeholder="0x4AAAAAA..." value="<?php echo htmlspecialchars($_POST['turnstile_site_key'] ?? ''); ?>"
+                            <input type="text" name="turnstile_site_key" placeholder="0x4AAAAAA..." value="<?php echo $old('turnstile_site_key'); ?>"
                                 class="w-full px-3.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-700 focus:outline-none focus:border-sky-500 transition">
                         </div>
                         <div>
                             <label class="block text-xs font-semibold text-slate-400 mb-1.5">Turnstile Secret Key</label>
-                            <input type="password" name="turnstile_secret_key" placeholder="0x4AAAAAA..." value="<?php echo htmlspecialchars($_POST['turnstile_secret_key'] ?? ''); ?>"
+                            <input type="password" name="turnstile_secret_key" placeholder="0x4AAAAAA..." value="<?php echo $old('turnstile_secret_key'); ?>"
                                 class="w-full px-3.5 py-2 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-700 focus:outline-none focus:border-sky-500 transition">
                         </div>
                     </div>

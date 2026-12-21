@@ -894,3 +894,8 @@ body[data-theme="light"] .modal-footer {
     transform: translateY(-1px);
 }
 
+/* Satır içi stiller yerine (CSP uyumu) */
+.label-optional { font-size: 0.75rem; opacity: 0.75; }
+.phone-tools { display: flex; align-items: center; gap: 8px; }
+.country-display { font-size: 0.78rem; opacity: 0.85; }
+.field-header label.label-top { align-items: flex-start; }
