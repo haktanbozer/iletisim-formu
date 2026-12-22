@@ -120,7 +120,7 @@ class ContactForm
         // Telefon kontrolü (opsiyonel ama girilmişse kontrol edilir)
         $phone = Security::normalizePhone($phone);
         if ($phone === null) {
-            $this->errors[] = 'Geçerli bir telefon numarası girin. Numarayı ülke koduyla yazın (ör. 90 5xx xxx xx xx).';
+            $this->errors[] = 'Geçerli bir telefon numarası girin. Numarayı ülke koduyla birlikte yazın.';
         }
 
         // Konu kontrolü

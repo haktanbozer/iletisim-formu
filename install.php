@@ -234,6 +234,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['kurulum_yap'])) {
                             . 'MAIL_TO_NAME=' . Config::encodeValue($mailToName) . "\n\n"
                             . "# Otomatik Müşteri Teyit E-postası (Autoresponder)\n"
                             . "AUTORESPONDER_ENABLED={$autoresponder}\n\n"
+                            . "# Telefon alanında hazır gelen ülke (tr, de, us, gb, az ...)\n"
+                            . "DEFAULT_COUNTRY=tr\n\n"
                             . "# Cloudflare Turnstile Bot Koruması (Opsiyonel)\n"
                             . 'TURNSTILE_SITE_KEY=' . Config::encodeValue($turnstileSiteKey) . "\n"
                             . 'TURNSTILE_SECRET_KEY=' . Config::encodeValue($turnstileSecretKey) . "\n\n"

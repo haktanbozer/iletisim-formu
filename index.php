@@ -249,13 +249,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 </label>
 
                 <div class="phone-tools">
-                    <span id="countryDisplay" class="country-display">
-                        🇹🇷 Türkiye (+90)
-                    </span>
+                    <span id="countryDisplay" class="country-display"></span>
 
                     <span class="tooltip"
-                          data-tooltip="Numaranızı ülke koduyla yazın. Türkiye için: 90 5xx xxx xx xx"
-                          data-tooltip-en="Enter your number with the country code. For Türkiye: 90 5xx xxx xx xx">?</span>
+                          data-tooltip="Numaranızı ülke koduyla birlikte yazın. Örn: +90 5xx xxx xx xx"
+                          data-tooltip-en="Enter your number with the country code, e.g. +90 5xx xxx xx xx">?</span>
                 </div>
             </div>
 
@@ -269,10 +267,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 placeholder="+90 5xx xxx xx xx"
                 data-i18n-placeholder="ph_phone"
                 aria-describedby="phoneHint"
+                data-default-country="<?php echo Config::defaultCountry(); ?>"
             >
             <div class="helper phone-helper">
                 <span id="phoneHint" aria-live="polite">Numarayı ülke koduyla yazın, ülkeyi biz bulalım. Örn: 90 → Türkiye, 1 → ABD / Kanada, 49 → Almanya</span>
-                <button type="button" class="phone-fix-btn" id="phoneFixBtn" data-i18n="phone_fix" hidden>Türkiye numarası mı? +90 ekle</button>
+                <button type="button" class="phone-fix-btn" id="phoneFixBtn" hidden></button>
             </div>
         </div>
 

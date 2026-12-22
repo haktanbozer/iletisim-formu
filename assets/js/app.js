@@ -93,9 +93,9 @@
             char_label: 'Karakter',
             char_min: 'en az {min}',
             char_full: 'sınıra ulaştınız, fazlası eklenmez',
-            phone_no_country: 'Ülke kodu tanınmadı. Numarayı ülke koduyla yazın (Türkiye için 90).',
+            phone_no_country: 'Ülke kodu tanınmadı. Numarayı ülke koduyla yazın ({country} için {code}).',
             phone_unknown: 'Ülke tanınmadı',
-            phone_fix: 'Türkiye numarası mı? +90 ekle'
+            phone_fix: '{country} numarası mı? +{code} ekle'
         },
         en: {
             heading: 'Get in Touch',
@@ -134,9 +134,9 @@
             char_label: 'Characters',
             char_min: 'at least {min}',
             char_full: 'limit reached, extra text is not added',
-            phone_no_country: 'Country code not recognised. Start with the country code (90 for Türkiye).',
+            phone_no_country: 'Country code not recognised. Start with the country code ({code} for {country}).',
             phone_unknown: 'Unknown country',
-            phone_fix: 'Turkish number? Add +90'
+            phone_fix: 'Is this a number from {country}? Add +{code}'
         }
     };
 
@@ -147,7 +147,7 @@
         'Girdiğiniz e-posta alan adına ait aktif bir mail sunucusu (MX kaydı) bulunamadı.': { en: 'No active mail server (MX record) was found for the entered email domain.' },
         'Konu en az 5 karakter olmalıdır.': { en: 'Subject must be at least 5 characters long.' },
         'Mesaj en az 10 karakter olmalıdır.': { en: 'Message must be at least 10 characters long.' },
-        'Geçerli bir telefon numarası girin. Numarayı ülke koduyla yazın (ör. 90 5xx xxx xx xx).': { en: 'Please enter a valid phone number, starting with the country code (e.g. 90 5xx xxx xx xx).' },
+        'Geçerli bir telefon numarası girin. Numarayı ülke koduyla birlikte yazın.': { en: 'Please enter a valid phone number, including the country code.' },
         'Devam edebilmek için IP adresinizin bu formda kaydedilmesini onaylamalısınız.': { en: 'To continue, you must agree that your IP address will be stored for this form.' },
         'Girdiğiniz bilgiler izin verilen uzunluğu aşıyor. Lütfen kısaltıp tekrar deneyin.': { en: 'Some of the fields are too long. Please shorten them and try again.' },
         'Güvenlik doğrulaması (Captcha) başarısız oldu. Lütfen tekrar deneyin.': { en: 'Captcha verification failed. Please try again.' },
@@ -441,7 +441,7 @@
     const countryDisplay = document.getElementById('countryDisplay');
     const phoneHint = document.getElementById('phoneHint');
     const phoneFixBtn = document.getElementById('phoneFixBtn');
-    const DEFAULT_PHONE = '+90 ';
+    let DEFAULT_PHONE = '';   // hazır gelen ülke kodu, ör. "+90 "
     const MAX_PHONE_DIGITS = 15;
     // Kütüphane bu ülkelerde makine hatlarını da saydığı için sınır elle verilir
     const NATIONAL_MAX = { tr: 10, ru: 10 };
@@ -458,13 +458,19 @@
             }, true);
         });
 
+        const countries = window.intlTelInputGlobals.getCountryData();
+
+        // .env içindeki DEFAULT_COUNTRY; tanınmazsa Türkiye
+        const home = countries.find(c => c.iso2 === phoneInput.dataset.defaultCountry)
+            || countries.find(c => c.iso2 === 'tr');
+        DEFAULT_PHONE = `+${home.dialCode} `;
+
         const iti = window.intlTelInput(phoneInput, {
-            initialCountry: 'tr',
-            preferredCountries: ['tr', 'us', 'gb', 'de', 'fr'],
+            initialCountry: home.iso2,
+            preferredCountries: [...new Set([home.iso2, 'tr', 'us', 'gb', 'de', 'fr'])],
             nationalMode: true,
             separateDialCode: false,
         });
-        const countries = window.intlTelInputGlobals.getCountryData();
 
         let country = null;       // tanınan ülke (null: tanınmadı)
         let settingCountry = false;
@@ -515,12 +521,32 @@
         }
         phoneInput.addEventListener('focus', loadPhoneUtils);
 
-        // En uzun eşleşen kodun ana ülkesi (+1 için ABD, +44 için Birleşik Krallık)
+        // Ülke kodu yazılmamış, varsayılan ülkeye ait bir numaraya mı benziyor?
+        function looksLikeHomeNumber(digits) {
+            if (country === home) return false;
+            const national = digits.replace(/^0/, '');
+            if (home.iso2 === 'tr') return /^5\d{9}$/.test(national);
+            const utils = window.intlTelInputUtils;
+            return Boolean(utils) && national.length > 5
+                && utils.isValidNumber(`+${home.dialCode}${national}`, home.iso2);
+        }
+
+        // Ülke kodu olmadan yazılan yerel numaranın tamamlanabilmesi için gereken hane
+        function homeLength(digits) {
+            if (home.iso2 === 'tr') return digits.startsWith('5') ? 10 : 0;
+            const utils = window.intlTelInputUtils;
+            if (!utils) return 0;
+            const example = utils.getExampleNumber(home.iso2, false, utils.numberType.MOBILE).replace(/\D/g, '');
+            return Math.max(0, example.length - home.dialCode.length);
+        }
+
+        // En uzun eşleşen kodun ana ülkesi (+1 için ABD, +44 için Birleşik Krallık);
+        // kodu varsayılan ülke de kullanıyorsa o seçilir
         function findCountry(digits) {
             for (let len = Math.min(3, digits.length); len > 0; len--) {
                 const code = digits.slice(0, len);
                 const match = countries.filter(c => c.dialCode === code)
-                    .sort((x, y) => x.priority - y.priority)[0];
+                    .sort((x, y) => (y === home) - (x === home) || x.priority - y.priority)[0];
                 if (match) return match;
             }
             return null;
@@ -541,7 +567,7 @@
         }
 
         function countryName(c) {
-            if (c.iso2 === 'us') return currentLang === 'en' ? 'USA / Canada' : 'ABD / Kanada';
+            if (c.dialCode === '1' && (c.iso2 === 'us' || c.iso2 === 'ca')) return currentLang === 'en' ? 'USA / Canada' : 'ABD / Kanada';
             try {
                 return new Intl.DisplayNames([currentLang], { type: 'region' }).of(c.iso2.toUpperCase());
             } catch (e) {
@@ -580,10 +606,13 @@
             if (phoneHint) {
                 phoneHint.textContent = !hasNumber ? dict.phone_hint
                     : country ? phoneMessage(dict, digits)
-                    : dict.phone_no_country;
+                    : dict.phone_no_country.replace('{country}', countryName(home)).replace('{code}', home.dialCode);
             }
-            // Başında 90 olmayan Türk cep numarasına benziyorsa düzeltme öner
-            if (phoneFixBtn) phoneFixBtn.hidden = !/^0?5\d{9}$/.test(digits);
+            if (phoneFixBtn) {
+                phoneFixBtn.hidden = !looksLikeHomeNumber(digits);
+                phoneFixBtn.textContent = dict.phone_fix.replace('{country}', countryName(home)).replace('{code}', home.dialCode);
+            }
+            if (home.iso2 !== 'tr') phoneInput.placeholder = `+${home.dialCode} …`;
             phoneInput.classList.remove('input-error');
         };
 
@@ -591,8 +620,7 @@
             const typed = phoneDigits().replace(/^00/, '');
             const found = findCountry(typed);
             let max = found ? found.dialCode.length + nationalMax(found) : MAX_PHONE_DIGITS;
-            // 90 yazılmamış Türk cep numarası tamamlanabilsin (düzeltme düğmesi 10 hane bekler)
-            if (typed.startsWith('5')) max = Math.max(max, 10);
+            max = Math.max(max, homeLength(typed));
             // Dolu numaranın ortasına yazılan rakam, sondaki rakamı silmesin
             const keepLast = lastDigits.length === max && typed.length === max + 1 && found === country;
             const digits = keepLast ? lastDigits : typed.slice(0, max);
@@ -612,7 +640,7 @@
                 phoneInput.value = '';
             }
 
-            setCountry(digits ? found : countries.find(c => c.iso2 === 'tr'));
+            setCountry(digits ? found : home);
             renderPhone();
         };
 
@@ -639,7 +667,7 @@
 
         if (phoneFixBtn) {
             phoneFixBtn.addEventListener('click', () => {
-                phoneInput.value = '+90' + phoneDigits().replace(/^0/, '');
+                phoneInput.value = `+${home.dialCode}` + phoneDigits().replace(/^0/, '');
                 syncPhone();
                 saveDraft();
                 phoneInput.focus();

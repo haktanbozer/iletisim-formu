@@ -132,6 +132,17 @@ class Config
         return is_numeric($value) && (int)$value >= 0 ? (int)$value : $default;
     }
 
+    /**
+     * Telefon alanında hazır gelen ülke (iki harfli ISO kodu, ör. tr, de, us)
+     */
+    public static function defaultCountry(): string
+    {
+        $code = strtolower(trim((string)self::get('DEFAULT_COUNTRY', 'tr')));
+        $code = $code === 'uk' ? 'gb' : $code;
+
+        return preg_match('/^[a-z]{2}$/D', $code) ? $code : 'tr';
+    }
+
     public static function getBool(string $key, bool $default): bool
     {
         $value = strtolower(trim((string)self::get($key, $default ? 'true' : 'false')));
