@@ -10,7 +10,7 @@
 DirectoryIndex index.php
 
 # .env, .git* gibi gizli dosyalar ile yapılandırma ve günlük dosyaları
-<FilesMatch "(?i)(^\.|\.(env|log|lock|md|sh|sql|bak|old|orig|swp|ini|dist)$|^composer\.(json|lock)$)">
+<FilesMatch "(?i)(^\.(?!well-known$)|\.(env|log|lock|md|sh|sql|bak|old|orig|swp|ini|dist)$|^composer\.(json|lock)$)">
     Require all denied
 </FilesMatch>
 

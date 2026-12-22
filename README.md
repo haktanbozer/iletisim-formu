@@ -7,6 +7,8 @@
   <img src="https://img.shields.io/badge/License-MIT-green?style=for-the-badge" alt="License" />
 </p>
 
+<p align="center"><a href="#-english">English summary</a></p>
+
 ---
 
 ## 📖 Proje Hakkında
@@ -34,9 +36,10 @@ Bu proje, bu eksiklikleri ortadan kaldırmak amacıyla geliştirilmiş **kurumsa
 ---
 
 ### 🎨 2. Modern Kullanıcı Deneyimi (UX) & Tasarım
-* **AJAX / Fetch API İletimi:** Sayfa beyazlayıp yeniden yüklenmez. Buton içinde şık bir yükleniyor (spinner) animasyonu ile anında yanıt verilir.
+* **AJAX / Fetch API İletimi:** Sayfa beyazlayıp yeniden yüklenmez. Buton içinde şık bir yükleniyor (spinner) animasyonu ile anında yanıt verilir; teyit e-postası ziyaretçi bekletilmeden arka planda gönderilir.
 * **🎉 Canvas Confetti:** Mesaj başarıyla gönderildiği anda ekranda çok renkli ve neşeli bir kutlama konfetisi patlar.
 * **📝 Otomatik Taslak Kaydetme (Autosave):** Kullanıcı mesaj yazarken tarayıcıyı kapatsa bile, geri geldiğinde mesajı `localStorage`'dan otomatik kurtarılır.
+* **🔢 Karakter Sayacı:** Mesaj alanındaki alt ve üst sınırı (10-5000) gösterir, sınıra yaklaşınca uyarır.
 * **🌓 Karanlık / Aydınlık Mod (Dark/Light):** Sistem temasını otomatik algılar ve sağ üstteki butonla manuel değiştirilebilir.
 * **🌐 Çoklu Dil Desteği (TR / EN):** Arayüz, form etiketleri, uyarılar ve KVKK metinleri tek tıkla Türkçe ve İngilizce arasında geçiş yapar.
 * **📞 Uluslararası Telefon Girişi:** Ülkeyi yazılan ülke kodundan bulur (`90` → Türkiye, `1` → ABD / Kanada), o ülkenin hane sınırından fazlasını yazdırmaz ve eksik numarayı uyarır. Hazır gelen ülke `.env` içindeki `DEFAULT_COUNTRY` ile değişir. `intl-tel-input` ve Google `libphonenumber` (Apache 2.0) verisini kullanır; doğrulama verisi yalnızca alan kullanılınca yüklenir.
@@ -56,11 +59,12 @@ Bu proje, bu eksiklikleri ortadan kaldırmak amacıyla geliştirilmiş **kurumsa
 ```text
 ├── assets/
 │   ├── css/style.css         # Responsive stiller, dark/light tema ve modal tasarımı
+│   ├── css/install.css       # Kurulum sihirbazının stilleri
 │   ├── vendor/               # Yerel kütüphaneler (intl-tel-input, canvas-confetti)
 │   └── js/app.js             # AJAX gönderimi, çoklu dil, taslak kaydetme ve konfeti
 ├── src/
 │   ├── Config.php            # .env ortam değişkenleri yöneticisi
-│   ├── Security.php          # CSRF, Honeypot, Rate Limit ve DNS doğrulamaları
+│   ├── Security.php          # CSRF, Rate Limit, güvenlik başlıkları, telefon ve DNS doğrulamaları
 │   └── ContactForm.php       # E-posta motoru, HTML şablonları ve yedekleme
 ├── storage/
 │   ├── .htaccess             # Dış web erişimini tamamen engelleyen kural
@@ -99,8 +103,8 @@ Bu proje, bu eksiklikleri ortadan kaldırmak amacıyla geliştirilmiş **kurumsa
 
 1. Depoyu klonlayın:
 ```bash
-git clone https://github.com/KULLANICI_ADINIZ/REPO_ADINIZ.git
-cd REPO_ADINIZ
+git clone https://github.com/haktanbozer/iletisim-formu.git
+cd iletisim-formu
 ```
 
 2. `.env.example` dosyasını `.env` olarak kopyalayın:
@@ -138,6 +142,35 @@ chmod -R u=rwX,go= storage/
 
 ---
 
+### ⚙️ Tüm Ayarlar (`.env`)
+
+| Ayar | Açıklama | Varsayılan |
+|---|---|---|
+| `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS` | SMTP sunucusu ve hesap bilgileri | zorunlu |
+| `SMTP_SECURE`, `SMTP_PORT` | `tls` (587) veya `ssl` (465) | `tls`, 587 |
+| `MAIL_FROM`, `MAIL_FROM_NAME` | Gönderen adresi ve adı | `SMTP_USER`, "Web İletişim Formu" |
+| `MAIL_TO`, `MAIL_TO_NAME` | Mesajların gideceği adres ve adı | `MAIL_FROM`, "Site Yetkilisi" |
+| `AUTORESPONDER_ENABLED` | Ziyaretçiye teyit e-postası | `true` |
+| `DEFAULT_COUNTRY` | Telefon alanında hazır gelen ülke (`tr`, `de`, `us` ...) | `tr` |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile anahtarları | kapalı |
+| `LOG_RETENTION_DAYS` | Aylık günlüklerin saklanacağı gün (0: silme) | `0` |
+| `TRUSTED_PROXIES` | Güvenilen ters proxy IP / CIDR listesi | boş |
+| `STORAGE_PATH` | Günlük, önbellek ve oturum klasörü | `storage/` |
+
+Özel karakter içeren değerleri çift tırnak içine alın; tırnak içindeki `"` ve `\` karakterlerinin önüne `\` koyun.
+
+---
+
+### 🔄 Eski Sürümden Güncelleme
+
+1. Klasörün yedeğini alın.
+2. `.env` ve `storage/` dışındaki dosyaların üzerine yeni sürümü yazın. Var olan `.env` dosyanız çalışmaya devam eder.
+3. `.htaccess` dosyasına kendi kurallarınızı eklediyseniz (ör. HTTPS yönlendirmesi) onları yeni dosyaya taşıyın.
+4. SMTP parolanızda `"`, `\` veya boşluktan sonra gelen `#` / `;` varsa parolayı yukarıdaki kurala göre tırnak içine alın.
+5. Yeni kayıtlar aylık dosyalara yazılır; eski `contacts.log` olduğu gibi kalır ve otomatik silinmez.
+
+---
+
 ### 🌐 nginx Kullananlar İçin
 
 nginx `.htaccess` dosyalarını okumaz. Aşağıdaki kuralları `server` bloğuna, PHP kuralından **önce** ekleyin (proje alt klasördeyse yolları uyarlayın):
@@ -161,5 +194,17 @@ location ~* ^/composer\.json$ { deny all; }
 
 ---
 
+## 🌍 English
+
+A secure, dependency-light PHP (7.4+) contact form with a Turkish / English interface.
+
+* **Security:** CSRF tokens, honeypot, race-free rate limiting, optional Cloudflare Turnstile, strict CSP, no third-party assets.
+* **Phone field:** detects the country from the dialling code and limits the digits per country. Set the preselected country with `DEFAULT_COUNTRY` (e.g. `de`, `us`, `gb`).
+* **Email:** SMTP via PHPMailer, optional auto-reply, and a local backup of every submission.
+
+**Install:** upload the files, open `/install.php`, and paste the key from the second line of `storage/install-key.php` on your server. Or copy `.env.example` to `.env` and fill it in. On nginx, add the rules from the nginx section above, since `.htaccess` is ignored. The setup wizard and the emails are currently in Turkish only.
+
+---
+
 ## 📄 Lisans
-Bu proje [MIT Lisansı](LICENSE) kapsamında açık kaynak olarak paylaşılmıştır.
+Bu proje [MIT Lisansı](LICENSE) kapsamında açık kaynak olarak paylaşılmıştır. Birlikte gelen kütüphaneler kendi lisanslarına tabidir: PHPMailer (LGPL 2.1), intl-tel-input (MIT), libphonenumber (Apache 2.0), canvas-confetti (ISC).
