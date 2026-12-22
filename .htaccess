@@ -1,0 +1,41 @@
+# ==========================================================================
+# Web İletişim Formu - Apache 2.4 / LiteSpeed güvenlik ve performans ayarları
+# (nginx bu dosyayı okumaz; gerekli kurallar README.md içindedir)
+# ==========================================================================
+
+<IfModule mod_autoindex.c>
+    Options -Indexes
+</IfModule>
+
+DirectoryIndex index.php
+
+# .env, .git* gibi gizli dosyalar ile yapılandırma ve günlük dosyaları
+<FilesMatch "(?i)(^\.(?!well-known$)|\.(env|log|lock|md|sh|sql|bak|old|orig|swp|ini|dist)$|^composer\.(json|lock)$)">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    # Uygulama içi klasörler ve gizli klasörler (.well-known hariç)
+    RewriteRule ^(src|storage|PHPMailer|vendor)(/|$) - [F,NC,L]
+    RewriteRule (^|/)\.(?!well-known(/|$)) - [F,L]
+</IfModule>
+
+# Sayfa başlıklarını (CSP, HSTS vb.) PHP gönderir; burada statik dosyalar için
+<IfModule mod_headers.c>
+    Header onsuccess unset X-Content-Type-Options
+    Header always set X-Content-Type-Options "nosniff"
+</IfModule>
+
+# Adresler ?v=... ile sürümlendiği için uzun süre önbelleklenebilir
+<IfModule mod_expires.c>
+    ExpiresActive On
+    ExpiresByType text/css "access plus 1 month"
+    ExpiresByType text/javascript "access plus 1 month"
+    ExpiresByType application/javascript "access plus 1 month"
+    ExpiresByType image/png "access plus 1 month"
+</IfModule>
+
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript
+</IfModule>

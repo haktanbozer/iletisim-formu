@@ -9,6 +9,47 @@ namespace App;
 class Security
 {
     /**
+     * Cloudflare'in yayımladığı IP aralıkları (https://www.cloudflare.com/ips/)
+     */
+    private const CLOUDFLARE_RANGES = [
+        '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
+        '141.101.64.0/18', '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20',
+        '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13',
+        '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22',
+        '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32',
+        '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32',
+    ];
+
+    /**
+     * Sayfaya özel güvenlik başlıklarını gönderir
+     */
+    public static function sendHeaders(bool $allowTurnstile = false): void
+    {
+        $cf = $allowTurnstile ? ' https://challenges.cloudflare.com' : '';
+
+        header_remove('X-Powered-By');
+        header("Content-Security-Policy: default-src 'none'; script-src 'self'{$cf}; style-src 'self'; "
+            . "img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; "
+            . ($allowTurnstile ? "frame-src{$cf}; " : '')
+            . "form-action 'self'; base-uri 'none'; frame-ancestors 'self'");
+        header('X-Frame-Options: SAMEORIGIN');
+        header('X-Content-Type-Options: nosniff');
+        header('Referrer-Policy: strict-origin-when-cross-origin');
+        header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
+        if (self::isHttps()) {
+            header('Strict-Transport-Security: max-age=15552000');
+        }
+    }
+
+    /**
+     * Klasörü yalnızca sunucu kullanıcısının erişebileceği şekilde oluşturur
+     */
+    public static function ensureDir(string $dir): bool
+    {
+        return is_dir($dir) || @mkdir($dir, 0700, true) || is_dir($dir);
+    }
+
+    /**
      * Güvenli oturum başlatır
      */
     public static function initSession(): void
@@ -16,28 +57,25 @@ class Security
         if (session_status() === PHP_SESSION_NONE) {
             // cPanel paylaşımlı hostinglerde varsayılan /var/cpanel/... yolu eksik olabiliyor.
             // Bu durumda projemizdeki güvenli storage/sessions veya sunucu /tmp dizinine yönlendiriyoruz.
-            $customSessionPath = dirname(__DIR__) . '/storage/sessions';
-            if (!is_dir($customSessionPath)) {
-                @mkdir($customSessionPath, 0755, true);
-            }
-
             $currentSavePath = session_save_path();
             if (empty($currentSavePath) || !@is_dir($currentSavePath) || !@is_writable($currentSavePath)) {
-                if (@is_dir($customSessionPath) && @is_writable($customSessionPath)) {
+                $customSessionPath = Config::storagePath('sessions');
+                if (self::ensureDir($customSessionPath) && @is_writable($customSessionPath)) {
                     session_save_path($customSessionPath);
+                    // Bu klasörü sistemin temizlik görevi bilmez; eski oturumları PHP temizlesin
+                    ini_set('session.gc_probability', '1');
+                    ini_set('session.gc_divisor', '100');
                 } elseif (@is_dir(sys_get_temp_dir()) && @is_writable(sys_get_temp_dir())) {
                     session_save_path(sys_get_temp_dir());
                 }
             }
 
-            $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-                || (isset($_SERVER['SERVER_PORT']) && $_SERVER['SERVER_PORT'] == 443);
-
+            ini_set('session.use_strict_mode', '1');
             session_set_cookie_params([
                 'lifetime' => 0,
                 'path' => '/',
                 'domain' => '',
-                'secure' => $isHttps,
+                'secure' => self::isHttps(),
                 'httponly' => true,
                 'samesite' => 'Lax'
             ]);
@@ -84,105 +122,232 @@ class Security
     }
 
     /**
-     * Güvenli istemci IP adresini tespit eder (Spoofing önlemi)
+     * Güvenli istemci IP adresini tespit eder (Spoofing önlemi).
+     * Proxy başlıklarına yalnızca bağlantı güvenilir bir proxy'den geliyorsa bakılır.
      */
     public static function getClientIp(): string
     {
-        // Cloudflare arkasında çalışıyorsa CF başlığını kontrol et
-        if (!empty($_SERVER['HTTP_CF_CONNECTING_IP'])) {
-            $cfIp = trim($_SERVER['HTTP_CF_CONNECTING_IP']);
-            if (filter_var($cfIp, FILTER_VALIDATE_IP)) {
+        $remote = self::remoteAddr();
+
+        if (self::ipInRanges($remote, self::CLOUDFLARE_RANGES) || self::ipInRanges($remote, self::trustedProxies())) {
+            $cfIp = trim((string)($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+            if (self::ipInRanges($remote, self::CLOUDFLARE_RANGES) && filter_var($cfIp, FILTER_VALIDATE_IP)) {
                 return $cfIp;
             }
-        }
 
-        // Güvenilir proxy yoksa en güvenli kaynak doğrudan bağlantıyı yapan REMOTE_ADDR'dir
-        if (!empty($_SERVER['REMOTE_ADDR'])) {
-            $remoteIp = trim($_SERVER['REMOTE_ADDR']);
-            if (filter_var($remoteIp, FILTER_VALIDATE_IP)) {
-                return $remoteIp;
+            // Sağdan sola: güvenilir olmayan ilk adres gerçek istemcidir
+            $chain = array_reverse(explode(',', (string)($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '')));
+            foreach ($chain as $hop) {
+                $hop = trim($hop);
+                if (!filter_var($hop, FILTER_VALIDATE_IP)) {
+                    break;
+                }
+                if (self::ipInRanges($hop, self::CLOUDFLARE_RANGES) && filter_var($cfIp, FILTER_VALIDATE_IP)) {
+                    return $cfIp;
+                }
+                if (!self::ipInRanges($hop, self::trustedProxies())) {
+                    return $hop;
+                }
             }
         }
 
-        return '127.0.0.1';
+        return $remote;
+    }
+
+    private static function remoteAddr(): string
+    {
+        $ip = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+
+        return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '127.0.0.1';
+    }
+
+    private static function trustedProxies(): array
+    {
+        return array_filter(array_map('trim', explode(',', (string)Config::get('TRUSTED_PROXIES', ''))));
+    }
+
+    /**
+     * Bağlantının HTTPS olup olmadığı (güvenilir proxy arkasında X-Forwarded-Proto dahil)
+     */
+    public static function isHttps(): bool
+    {
+        if ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+            || (string)($_SERVER['SERVER_PORT'] ?? '') === '443') {
+            return true;
+        }
+
+        return strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https'
+            && self::ipInRanges(self::remoteAddr(), array_merge(self::CLOUDFLARE_RANGES, self::trustedProxies()));
+    }
+
+    /**
+     * IP adresinin verilen CIDR aralıklarından birinde olup olmadığı (IPv4 / IPv6)
+     */
+    public static function ipInRanges(string $ip, array $ranges): bool
+    {
+        $ipBin = @inet_pton($ip);
+        if ($ipBin === false) {
+            return false;
+        }
+
+        foreach ($ranges as $range) {
+            $parts = explode('/', $range, 2);
+            $netBin = @inet_pton($parts[0]);
+            if ($netBin === false || strlen($netBin) !== strlen($ipBin)) {
+                continue;
+            }
+
+            $max = strlen($netBin) * 8;
+            if (isset($parts[1]) && (!ctype_digit($parts[1]) || (int)$parts[1] > $max)) {
+                continue;
+            }
+            $bits  = isset($parts[1]) ? (int)$parts[1] : $max;
+            $bytes = intdiv($bits, 8);
+            $rest  = $bits % 8;
+
+            if (substr($ipBin, 0, $bytes) !== substr($netBin, 0, $bytes)) {
+                continue;
+            }
+            if ($rest === 0) {
+                return true;
+            }
+            $mask = (0xFF << (8 - $rest)) & 0xFF;
+            if ((ord($ipBin[$bytes]) & $mask) === (ord($netBin[$bytes]) & $mask)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Rate limit için istemci anahtarı.
+     * IPv6 kullanıcıları genelde bütün bir /64 bloğuna sahip olduğundan blok bazında sayılır.
+     */
+    public static function rateLimitKey(string $ip): string
+    {
+        $bin = @inet_pton($ip);
+
+        return ($bin !== false && strlen($bin) === 16) ? bin2hex(substr($bin, 0, 8)) . '::/64' : $ip;
     }
 
     /**
      * Rate Limiting (İstek Sınırlandırma):
-     * Belirli bir IP'nin belirli süre içinde maksimum istek sayısını aşmasını engeller.
+     * Belirli bir anahtarın süre içinde maksimum istek sayısını aşmasını engeller.
      *
-     * @param string $ip İstemci IP adresi
-     * @param int $maxAttempts İzin verilen maksimum istek (varsayılan: 5 dakikada 4 istek)
-     * @param int $decaySeconds Süre aşımı (saniye, varsayılan: 300sn = 5dk)
+     * Okuma ve yazma tek bir kilit altında yapılır (paralel istekler sınırı aşamaz).
+     * Kayıtlar 256 dosyaya dağıtılır, böylece istekler birbirini bekletmez.
+     *
+     * @param string $key Benzersiz anahtar (ör. "send:1.2.3.4")
+     * @param int $maxAttempts İzin verilen maksimum istek
+     * @param int $decaySeconds Pencere süresi (saniye)
      * @return array ['allowed' => bool, 'retry_after' => int]
      */
-    public static function checkRateLimit(string $ip, int $maxAttempts = 4, int $decaySeconds = 300): array
+    public static function checkRateLimit(string $key, int $maxAttempts = 4, int $decaySeconds = 300): array
     {
-        $cacheDir = dirname(__DIR__) . '/storage/cache';
-        if (!is_dir($cacheDir)) {
-            @mkdir($cacheDir, 0755, true);
+        $dir  = Config::storagePath('cache/rate');
+        $hash = hash('sha256', $key);
+        $fp   = self::ensureDir($dir) ? @fopen($dir . '/' . substr($hash, 0, 2) . '.json', 'c+') : false;
+
+        if ($fp === false || !flock($fp, LOCK_EX)) {
+            // Depolama bozuksa formu tamamen kapatma, ama yöneticinin görmesini sağla
+            error_log('İletişim formu: rate limit kaydı yazılamıyor (' . $dir . ')');
+            return ['allowed' => true, 'retry_after' => 0];
         }
 
-        $rateFile = $cacheDir . '/rate_limits.json';
-        $now = time();
-        $data = [];
+        try {
+            $now  = time();
+            $data = json_decode((string)stream_get_contents($fp), true);
+            $data = is_array($data) ? $data : [];
 
-        if (file_exists($rateFile)) {
-            $raw = @file_get_contents($rateFile);
-            $decoded = json_decode($raw, true);
-            if (is_array($decoded)) {
-                $data = $decoded;
+            // Süresi dolmuş kayıtları temizle (kayıt: bitiş zamanları listesi)
+            foreach ($data as $k => $expiries) {
+                $data[$k] = array_values(array_filter((array)$expiries, function ($exp) use ($now) {
+                    return $exp > $now;
+                }));
+                if (!$data[$k]) {
+                    unset($data[$k]);
+                }
             }
-        }
 
-        // Süresi dolmuş kayıtları temizle
-        foreach ($data as $key => $timestamps) {
-            $data[$key] = array_filter($timestamps, function ($ts) use ($now, $decaySeconds) {
-                return ($now - $ts) < $decaySeconds;
-            });
-            if (empty($data[$key])) {
-                unset($data[$key]);
+            $current = $data[$hash] ?? [];
+            if (count($current) >= $maxAttempts) {
+                return ['allowed' => false, 'retry_after' => max(1, min($current) - $now)];
             }
+
+            $current[]   = $now + $decaySeconds;
+            $data[$hash] = $current;
+
+            rewind($fp);
+            ftruncate($fp, 0);
+            fwrite($fp, json_encode($data));
+            fflush($fp);
+
+            return ['allowed' => true, 'retry_after' => 0];
+        } finally {
+            flock($fp, LOCK_UN);
+            fclose($fp);
         }
-
-        $ipKey = md5($ip);
-        $attempts = $data[$ipKey] ?? [];
-
-        if (count($attempts) >= $maxAttempts) {
-            $oldestAttempt = min($attempts);
-            $retryAfter = $decaySeconds - ($now - $oldestAttempt);
-            return [
-                'allowed' => false,
-                'retry_after' => max(1, $retryAfter)
-            ];
-        }
-
-        // Yeni denemeyi kaydet
-        $attempts[] = $now;
-        $data[$ipKey] = $attempts;
-
-        @file_put_contents($rateFile, json_encode($data, JSON_PRETTY_PRINT), LOCK_EX);
-
-        return [
-            'allowed' => true,
-            'retry_after' => 0
-        ];
     }
 
     /**
-     * PHP 8.2+ uyumlu metin temizleme (FILTER_SANITIZE_STRING yerine)
+     * Form alanını metin olarak okur; dizi gibi beklenmeyen türleri boş sayar
+     */
+    public static function input(array $source, string $key): string
+    {
+        $value = $source[$key] ?? '';
+
+        return is_string($value) ? $value : '';
+    }
+
+    /**
+     * Çok satırlı metni temizler: geçersiz UTF-8 ve görünmeyen kontrol karakterleri.
+     * HTML etiketleri silinmez ("<5000 TL" gibi metinler kaybolmasın);
+     * güvenlik, çıktı anında htmlspecialchars() ile sağlanır.
+     */
+    public static function sanitizeText(?string $value): string
+    {
+        $cleaned = mb_scrub((string)$value, 'UTF-8');
+        $cleaned = str_replace(["\r\n", "\r"], "\n", $cleaned);
+        $cleaned = preg_replace('/[\x00-\x08\x0B-\x1F\x7F]/', '', $cleaned);
+
+        return trim($cleaned);
+    }
+
+    /**
+     * Tek satırlık metni temizler (satır sonları boşluğa çevrilir)
      */
     public static function sanitizeString(?string $value): string
     {
-        if ($value === null) {
+        return trim(preg_replace('/\s+/u', ' ', self::sanitizeText($value)));
+    }
+
+    /**
+     * Telefon numarasını "+905321112233" biçimine getirir.
+     *
+     * @return string|null Boş bırakılmışsa (veya yalnızca ülke kodu varsa) '', geçersizse null
+     */
+    public static function normalizePhone(string $phone): ?string
+    {
+        if ($phone === '') {
+            return '';
+        }
+        if (!preg_match('/^[+\d\s\-().]+$/', $phone)) {
+            return null;
+        }
+
+        $digits = preg_replace('/^00/', '', preg_replace('/\D+/', '', $phone));
+        if (strlen($digits) <= 3) {
             return '';
         }
 
-        // Görünmeyen kontrol karakterlerini ve HTML etiketlerini kaldır
-        $cleaned = strip_tags($value);
-        $cleaned = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $cleaned);
+        // Türkiye: 10 hane veya 444'lü 7 haneli kurumsal numara
+        if (strpos($digits, '90') === 0) {
+            return preg_match('/^90(?:[2-9]\d{9}|444\d{4})$/', $digits) ? '+' . $digits : null;
+        }
 
-        return trim($cleaned);
+        // Diğer ülkeler: uluslararası (E.164) uzunluk sınırları, ülke kodu 0 ile başlamaz
+        return preg_match('/^[1-9]\d{6,14}$/', $digits) ? '+' . $digits : null;
     }
 
     /**

@@ -6,6 +6,9 @@
 (function () {
     'use strict';
 
+    const confettiUrl = document.currentScript?.dataset.confetti || '';
+    const phoneUtilsUrl = document.currentScript?.dataset.phoneUtils || '';
+
     /* ==========================================================================
        1) Tema Yönetimi (Dark / Light)
        ========================================================================== */
@@ -79,7 +82,20 @@
             modal_close: 'Kapat',
             modal_accept: 'Okudum, Anladım ve Onaylıyorum',
             draft_restored: 'Daha önce yazdığınız taslak mesaj geri yüklendi.',
-            draft_clear: 'Taslağı Sil'
+            draft_clear: 'Taslağı Sil',
+            phone_hint: 'Numarayı ülke koduyla yazın, ülkeyi biz bulalım. Örn: 90 → Türkiye, 1 → ABD / Kanada, 49 → Almanya',
+            phone_detected: '{country} numarası olarak algılandı.',
+            phone_count: '{country} numarası · {n}/{max} hane',
+            phone_ok: '{country} numarası ✓',
+            phone_check: '{country} numarasına benzemiyor, kontrol eder misiniz?',
+            phone_max: '{country} numaraları en fazla {max} hanedir; fazlası eklenmedi.',
+            phone_incomplete: 'Telefon numarası eksik veya hatalı. Düzeltin ya da alanı boş bırakın.',
+            char_label: 'Karakter',
+            char_min: 'en az {min}',
+            char_full: 'sınıra ulaştınız, fazlası eklenmez',
+            phone_no_country: 'Ülke kodu tanınmadı. Numarayı ülke koduyla yazın ({country} için {code}).',
+            phone_unknown: 'Ülke tanınmadı',
+            phone_fix: '{country} numarası mı? +{code} ekle'
         },
         en: {
             heading: 'Get in Touch',
@@ -107,7 +123,20 @@
             modal_close: 'Close',
             modal_accept: 'I have read, understood & accept',
             draft_restored: 'Your previously saved draft has been restored.',
-            draft_clear: 'Discard Draft'
+            draft_clear: 'Discard Draft',
+            phone_hint: 'Start with the country code and we will find the country. E.g. 90 → Türkiye, 1 → USA / Canada, 49 → Germany',
+            phone_detected: 'Detected country: {country}.',
+            phone_count: '{country} · {n}/{max} digits',
+            phone_ok: '{country} number ✓',
+            phone_check: 'This does not look like a number from {country}. Could you check it?',
+            phone_max: 'Numbers in {country} have at most {max} digits; the rest was not added.',
+            phone_incomplete: 'The phone number is incomplete or incorrect. Fix it or leave the field empty.',
+            char_label: 'Characters',
+            char_min: 'at least {min}',
+            char_full: 'limit reached, extra text is not added',
+            phone_no_country: 'Country code not recognised. Start with the country code ({code} for {country}).',
+            phone_unknown: 'Unknown country',
+            phone_fix: 'Is this a number from {country}? Add +{code}'
         }
     };
 
@@ -118,10 +147,18 @@
         'Girdiğiniz e-posta alan adına ait aktif bir mail sunucusu (MX kaydı) bulunamadı.': { en: 'No active mail server (MX record) was found for the entered email domain.' },
         'Konu en az 5 karakter olmalıdır.': { en: 'Subject must be at least 5 characters long.' },
         'Mesaj en az 10 karakter olmalıdır.': { en: 'Message must be at least 10 characters long.' },
-        'Geçerli bir telefon numarası girin.': { en: 'Please enter a valid phone number.' },
+        'Geçerli bir telefon numarası girin. Numarayı ülke koduyla birlikte yazın.': { en: 'Please enter a valid phone number, including the country code.' },
         'Devam edebilmek için IP adresinizin bu formda kaydedilmesini onaylamalısınız.': { en: 'To continue, you must agree that your IP address will be stored for this form.' },
+        'Girdiğiniz bilgiler izin verilen uzunluğu aşıyor. Lütfen kısaltıp tekrar deneyin.': { en: 'Some of the fields are too long. Please shorten them and try again.' },
+        'Güvenlik doğrulaması (Captcha) başarısız oldu. Lütfen tekrar deneyin.': { en: 'Captcha verification failed. Please try again.' },
+        'Mesajınız gönderilirken bir sunucu hatası oluştu. Lütfen biraz sonra tekrar deneyin.': { en: 'A server error occurred while sending your message. Please try again later.' },
         'Güvenlik doğrulaması (CSRF) başarısız oldu. Lütfen sayfayı yenileyip tekrar deneyin.': { en: 'Security verification failed. Please refresh the page and try again.' }
     };
+
+    // Telefon bölümü (7) hazır olunca gerçek işlevlerle değişir
+    let renderPhone = () => {};
+    let syncPhone = () => {};
+    let isPhoneAcceptable = () => true;
 
     let currentLang = localStorage.getItem('lang') || 'tr';
 
@@ -165,6 +202,7 @@
         }
 
         updateCharCount();
+        renderPhone();
         renderKvkkText();
     }
 
@@ -312,7 +350,11 @@
             let restored = false;
             ['fullName', 'email', 'phone', 'subject', 'message'].forEach(key => {
                 const input = document.getElementById(key);
-                if (input && !input.value.trim() && draft[key]) {
+                // Telefon alanında hazır gelen "+90" boş sayılır
+                const isEmpty = input && (key === 'phone'
+                    ? phoneDigits().length <= 3 && String(draft[key]).replace(/\D/g, '').length > 3
+                    : !input.value.trim());
+                if (isEmpty && draft[key]) {
                     input.value = draft[key];
                     restored = true;
                 }
@@ -335,8 +377,7 @@
             const input = document.getElementById(key);
             if (input) input.value = '';
         });
-        const pInput = document.getElementById('phone');
-        if (pInput) pInput.value = '+90 ';
+        resetPhone();
         updateCharCount();
     }
 
@@ -379,10 +420,14 @@
 
     function updateCharCount() {
         if (!messageEl || !charCount) return;
+        const dict = translations[currentLang] || translations.tr;
         const len = messageEl.value.length;
-        const label = (currentLang === 'en') ? 'Characters' : 'Karakter';
-        charCount.textContent = `${label}: ${len} / min ${MIN_MESSAGE}`;
-        charCount.classList.toggle('invalid', len > 0 && len < MIN_MESSAGE);
+        const max = messageEl.maxLength;
+        const note = len < MIN_MESSAGE ? ` (${dict.char_min.replace('{min}', MIN_MESSAGE)})`
+            : len >= max ? ` (${dict.char_full})` : '';
+        charCount.textContent = `${dict.char_label}: ${len} / ${max}${note}`;
+        charCount.classList.toggle('invalid', (len > 0 && len < MIN_MESSAGE) || len >= max);
+        charCount.classList.toggle('near-limit', len >= max * 0.9 && len < max);
     }
 
     if (messageEl) {
@@ -390,79 +435,253 @@
     }
 
     /* ==========================================================================
-       7) intl-tel-input Entegrasyonu
+       7) Telefon: ülkeyi yazılan ülke kodundan bulma
        ========================================================================== */
     const phoneInput = document.getElementById('phone');
     const countryDisplay = document.getElementById('countryDisplay');
-    let iti = null;
+    const phoneHint = document.getElementById('phoneHint');
+    const phoneFixBtn = document.getElementById('phoneFixBtn');
+    let DEFAULT_PHONE = '';   // hazır gelen ülke kodu, ör. "+90 "
+    const MAX_PHONE_DIGITS = 15;
+    // Kütüphane bu ülkelerde makine hatlarını da saydığı için sınır elle verilir
+    const NATIONAL_MAX = { tr: 10, ru: 10 };
+    // Sunucudaki kuralla aynı (Security::normalizePhone)
+    const TR_PHONE = /^90(?:[2-9]\d{9}|444\d{4})$/;
+
+    const phoneDigits = () => (phoneInput ? phoneInput.value.replace(/\D/g, '') : '');
 
     if (phoneInput && window.intlTelInput) {
-        iti = window.intlTelInput(phoneInput, {
-            initialCountry: "tr",
-            preferredCountries: ["tr", "us", "gb", "de", "fr"],
+        // Ülkeyi biz belirliyoruz; kütüphanenin kendi tahmini araya girmesin
+        ['keyup', 'cut', 'paste'].forEach(type => {
+            phoneInput.parentNode.addEventListener(type, (e) => {
+                if (e.target === phoneInput) e.stopPropagation();
+            }, true);
+        });
+
+        const countries = window.intlTelInputGlobals.getCountryData();
+
+        // .env içindeki DEFAULT_COUNTRY; tanınmazsa Türkiye
+        const home = countries.find(c => c.iso2 === phoneInput.dataset.defaultCountry)
+            || countries.find(c => c.iso2 === 'tr');
+        DEFAULT_PHONE = `+${home.dialCode} `;
+
+        const iti = window.intlTelInput(phoneInput, {
+            initialCountry: home.iso2,
+            preferredCountries: [...new Set([home.iso2, 'tr', 'us', 'gb', 'de', 'fr'])],
             nationalMode: true,
             separateDialCode: false,
-            utilsScript: "https://cdn.jsdelivr.net/npm/intl-tel-input@18/build/js/utils.js"
         });
 
-        if (!phoneInput.value.trim()) {
-            phoneInput.value = "+90 ";
+        let country = null;       // tanınan ülke (null: tanınmadı)
+        let settingCountry = false;
+        let lastDigits = '';
+
+        const maxCache = {};
+        let overLimit = false;    // son yazışta fazla rakam atıldı mı
+
+        // Ülke kodundan sonra yazılabilecek en fazla hane
+        function nationalMax(c) {
+            if (NATIONAL_MAX[c.iso2]) return NATIONAL_MAX[c.iso2];
+            const limit = MAX_PHONE_DIGITS - c.dialCode.length;
+            const utils = window.intlTelInputUtils;
+            if (!utils) return limit;
+            if (!maxCache[c.iso2]) {
+                let n = limit;
+                while (n > 1 && !utils.isPossibleNumber(`+${c.dialCode}${'2'.repeat(n)}`, c.iso2)) n--;
+                maxCache[c.iso2] = n > 1 ? n : limit;
+            }
+            return maxCache[c.iso2];
         }
 
-        const allCountries = window.intlTelInputGlobals
-            ? window.intlTelInputGlobals.getCountryData()
-            : [];
+        // 'empty' | 'ok' | 'odd' (uzunluk doğru, numara tanınmıyor) | 'bad'
+        function phoneStatus() {
+            const digits = phoneDigits();
+            if (digits.length <= 3) return 'empty';
+            if (!country) return 'bad';
+            const utils = window.intlTelInputUtils;
+            if (country.iso2 === 'tr' && !TR_PHONE.test(digits)) return 'bad';
+            if (!utils) return digits.length < 7 ? 'bad' : 'ok';
+            const number = '+' + digits;
+            if (utils.isValidNumber(number, country.iso2)) return 'ok';
+            return digits.length >= 7 && utils.isPossibleNumber(number, country.iso2) ? 'odd' : 'bad';
+        }
 
-        function detectCountryFromDigits() {
-            if (!allCountries.length) return;
-            const raw = phoneInput.value || '';
-            const digits = raw.replace(/\D/g, '');
-            if (!digits) return;
+        isPhoneAcceptable = () => phoneStatus() !== 'bad';
 
-            let bestMatch = null;
-            allCountries.forEach(c => {
-                if (!c.dialCode) return;
-                if (digits.startsWith(c.dialCode)) {
-                    if (!bestMatch || c.dialCode.length > bestMatch.dialCode.length) {
-                        bestMatch = c;
-                    }
+        // Doğrulama verisi (yaklaşık 250 KB) yalnızca alan kullanılınca indirilir.
+        // İndirilemezse temel kurallar ve sunucu kontrolü geçerli kalır.
+        let utilsRequested = false;
+        function loadPhoneUtils() {
+            if (utilsRequested || !phoneUtilsUrl) return;
+            utilsRequested = true;
+            const script = document.createElement('script');
+            script.src = phoneUtilsUrl;
+            script.onload = () => syncPhone();
+            document.head.appendChild(script);
+        }
+        phoneInput.addEventListener('focus', loadPhoneUtils);
+
+        // Ülke kodu yazılmamış, varsayılan ülkeye ait bir numaraya mı benziyor?
+        function looksLikeHomeNumber(digits) {
+            if (country === home) return false;
+            const national = digits.replace(/^0/, '');
+            if (home.iso2 === 'tr') return /^5\d{9}$/.test(national);
+            const utils = window.intlTelInputUtils;
+            return Boolean(utils) && national.length > 5
+                && utils.isValidNumber(`+${home.dialCode}${national}`, home.iso2);
+        }
+
+        // Ülke kodu olmadan yazılan yerel numaranın tamamlanabilmesi için gereken hane
+        function homeLength(digits) {
+            if (home.iso2 === 'tr') return digits.startsWith('5') ? 10 : 0;
+            const utils = window.intlTelInputUtils;
+            if (!utils) return 0;
+            const example = utils.getExampleNumber(home.iso2, false, utils.numberType.MOBILE).replace(/\D/g, '');
+            return Math.max(0, example.length - home.dialCode.length);
+        }
+
+        // En uzun eşleşen kodun ana ülkesi (+1 için ABD, +44 için Birleşik Krallık);
+        // kodu varsayılan ülke de kullanıyorsa o seçilir
+        function findCountry(digits) {
+            for (let len = Math.min(3, digits.length); len > 0; len--) {
+                const code = digits.slice(0, len);
+                const match = countries.filter(c => c.dialCode === code)
+                    .sort((x, y) => (y === home) - (x === home) || x.priority - y.priority)[0];
+                if (match) return match;
+            }
+            return null;
+        }
+
+        function setCountry(next) {
+            country = next;
+            // Kütüphane bayrakla birlikte numaranın başını da değiştiriyor; yazılanı koru
+            const value = phoneInput.value;
+            const caret = phoneInput.selectionStart;
+            settingCountry = true;
+            iti.setCountry(next ? next.iso2 : '');
+            settingCountry = false;
+            if (phoneInput.value !== value) {
+                phoneInput.value = value;
+                if (document.activeElement === phoneInput) phoneInput.setSelectionRange(caret, caret);
+            }
+        }
+
+        function countryName(c) {
+            if (c.dialCode === '1' && (c.iso2 === 'us' || c.iso2 === 'ca')) return currentLang === 'en' ? 'USA / Canada' : 'ABD / Kanada';
+            try {
+                return new Intl.DisplayNames([currentLang], { type: 'region' }).of(c.iso2.toUpperCase());
+            } catch (e) {
+                return c.name;
+            }
+        }
+
+        function phoneMessage(dict, digits) {
+            const n = digits.length - country.dialCode.length;
+            const max = nationalMax(country);
+            const status = phoneStatus();
+            const typing = document.activeElement === phoneInput && n < max;
+            const text = overLimit ? dict.phone_max
+                : status === 'ok' && window.intlTelInputUtils ? dict.phone_ok
+                : status === 'odd' && !typing ? dict.phone_check
+                : window.intlTelInputUtils || NATIONAL_MAX[country.iso2] ? dict.phone_count
+                : dict.phone_detected;
+
+            return text.replace('{country}', countryName(country)).replace('{n}', n).replace('{max}', max);
+        }
+
+        renderPhone = function () {
+            const dict = translations[currentLang] || translations.tr;
+            const digits = phoneDigits();
+            const hasNumber = country ? digits.length > country.dialCode.length
+                : digits.length > 2 || digits.startsWith('0');
+
+            if (countryDisplay) {
+                const flag = country
+                    ? String.fromCodePoint(...[...country.iso2.toUpperCase()].map(ch => 0x1F1E6 - 65 + ch.charCodeAt(0)))
+                    : '🌐';
+                countryDisplay.textContent = country
+                    ? `${flag} ${countryName(country)} (+${country.dialCode})`
+                    : `${flag} ${dict.phone_unknown}`;
+            }
+            if (phoneHint) {
+                phoneHint.textContent = !hasNumber ? dict.phone_hint
+                    : country ? phoneMessage(dict, digits)
+                    : dict.phone_no_country.replace('{country}', countryName(home)).replace('{code}', home.dialCode);
+            }
+            if (phoneFixBtn) {
+                phoneFixBtn.hidden = !looksLikeHomeNumber(digits);
+                phoneFixBtn.textContent = dict.phone_fix.replace('{country}', countryName(home)).replace('{code}', home.dialCode);
+            }
+            if (home.iso2 !== 'tr') phoneInput.placeholder = `+${home.dialCode} …`;
+            phoneInput.classList.remove('input-error');
+        };
+
+        syncPhone = function () {
+            const typed = phoneDigits().replace(/^00/, '');
+            const found = findCountry(typed);
+            let max = found ? found.dialCode.length + nationalMax(found) : MAX_PHONE_DIGITS;
+            max = Math.max(max, homeLength(typed));
+            // Dolu numaranın ortasına yazılan rakam, sondaki rakamı silmesin
+            const keepLast = lastDigits.length === max && typed.length === max + 1 && found === country;
+            const digits = keepLast ? lastDigits : typed.slice(0, max);
+            lastDigits = digits;
+            overLimit = Boolean(found) && typed.length > max;
+
+            if (/\d/.test(phoneInput.value) && phoneInput.value !== DEFAULT_PHONE) {
+                // İmleç, ortadan düzeltme yaparken sona atlamasın
+                const caret = phoneInput.selectionStart ?? phoneInput.value.length;
+                const before = phoneInput.value.slice(0, caret).replace(/\D/g, '').length - (keepLast ? 1 : 0);
+                phoneInput.value = '+' + digits;
+                if (document.activeElement === phoneInput) {
+                    const pos = Math.min(before + 1, phoneInput.value.length);
+                    phoneInput.setSelectionRange(pos, pos);
                 }
-            });
-
-            if (bestMatch) {
-                iti.setCountry(bestMatch.iso2);
+            } else if (!digits) {
+                phoneInput.value = '';
             }
-        }
 
-        function updateCountryDisplayFromIti() {
-            if (!iti || !countryDisplay) return;
-            const data = iti.getSelectedCountryData();
-            if (!data) return;
+            setCountry(digits ? found : home);
+            renderPhone();
+        };
 
-            const iso = (data.iso2 || "").toUpperCase();
-            const flagEmoji = iso
-                ? String.fromCodePoint(...[...iso].map(c => 0x1F1E6 - 65 + c.charCodeAt(0)))
-                : "🌐";
+        phoneInput.addEventListener('input', syncPhone);
 
-            const name = data.name;
-            countryDisplay.textContent = `${flagEmoji} ${name} (+${data.dialCode})`;
-        }
-
-        phoneInput.addEventListener("countrychange", updateCountryDisplayFromIti);
-
-        phoneInput.addEventListener("input", (e) => {
-            let raw = e.target.value || '';
-            let digits = raw.replace(/\D/g, '');
-            const MAX_DIGITS = 15;
-            if (digits.length > MAX_DIGITS) {
-                digits = digits.slice(0, MAX_DIGITS);
-            }
-            e.target.value = digits;
-            detectCountryFromDigits();
-            updateCountryDisplayFromIti();
+        // Listeden ülke seçilince numaranın başındaki kodu değiştir
+        phoneInput.addEventListener('countrychange', () => {
+            if (settingCountry) return;
+            const selected = iti.getSelectedCountryData();
+            if (!selected.dialCode) return;
+            const rest = country ? phoneDigits().slice(country.dialCode.length) : phoneDigits();
+            country = selected;
+            overLimit = rest.length > nationalMax(selected);
+            phoneInput.value = `+${selected.dialCode}${rest.slice(0, nationalMax(selected)) || ' '}`;
+            renderPhone();
+            saveDraft();
         });
 
-        updateCountryDisplayFromIti();
+        phoneInput.addEventListener('blur', () => {
+            overLimit = false;
+            renderPhone();
+            phoneInput.classList.toggle('input-error', !isPhoneAcceptable());
+        });
+
+        if (phoneFixBtn) {
+            phoneFixBtn.addEventListener('click', () => {
+                phoneInput.value = `+${home.dialCode}` + phoneDigits().replace(/^0/, '');
+                syncPhone();
+                saveDraft();
+                phoneInput.focus();
+            });
+        }
+
+        if (!phoneInput.value.trim()) phoneInput.value = DEFAULT_PHONE;
+        syncPhone();
+    }
+
+    function resetPhone() {
+        if (!phoneInput) return;
+        phoneInput.value = DEFAULT_PHONE;
+        syncPhone();
     }
 
     /* ==========================================================================
@@ -513,6 +732,12 @@
         });
     });
 
+    function escapeHtml(value) {
+        const span = document.createElement('span');
+        span.textContent = String(value);
+        return span.innerHTML;
+    }
+
     // Alert bildirimlerini dinamik oluştur
     function showAlert(type, content) {
         if (!alertContainer) return;
@@ -526,7 +751,7 @@
                             <div class="success-icon"></div>
                         </div>
                         <div class="success-title">${dict.success_title}</div>
-                        <div class="success-text">${content}</div>
+                        <div class="success-text">${escapeHtml(content)}</div>
                     </div>
                 </div>
             `;
@@ -536,10 +761,10 @@
             if (Array.isArray(content)) {
                 content.forEach(msg => {
                     const transMsg = (currentLang === 'en' && errorMap[msg]?.en) ? errorMap[msg].en : msg;
-                    listHtml += `<li class="error-item">${transMsg}</li>`;
+                    listHtml += `<li class="error-item">${escapeHtml(transMsg)}</li>`;
                 });
             } else {
-                listHtml = `<li class="error-item">${content}</li>`;
+                listHtml = `<li class="error-item">${escapeHtml(content)}</li>`;
             }
 
             alertContainer.innerHTML = `
@@ -559,12 +784,25 @@
         }
     }
 
+    // Turnstile belirteci tek kullanımlıktır; her gönderimden sonra yenisi alınır
+    function resetTurnstile() {
+        if (window.turnstile && document.querySelector('.cf-turnstile')) {
+            window.turnstile.reset();
+        }
+    }
+
     // AJAX / Fetch Form Gönderimi
     if (form) {
         form.addEventListener('submit', function (e) {
             e.preventDefault();
 
             clearAlerts();
+            if (!isPhoneAcceptable()) {
+                showAlert('error', (translations[currentLang] || translations.tr).phone_incomplete);
+                phoneInput.focus();
+                phoneInput.classList.add('input-error');
+                return;
+            }
             submitBtn.classList.add('is-loading');
             submitBtn.disabled = true;
 
@@ -589,6 +827,7 @@
             .then(data => {
                 submitBtn.classList.remove('is-loading');
                 updateSubmitState();
+                resetTurnstile();
 
                 if (data.success) {
                     showAlert('success', data.message || 'Mesajınız başarıyla gönderildi.');
@@ -596,7 +835,7 @@
                     form.reset();
                     localStorage.removeItem(DRAFT_KEY);
                     if (draftNotice) draftNotice.style.display = 'none';
-                    if (phoneInput) phoneInput.value = "+90 ";
+                    resetPhone();
                     updateCharCount();
                     updateSubmitState();
                 } else {
@@ -606,6 +845,7 @@
             .catch(err => {
                 submitBtn.classList.remove('is-loading');
                 updateSubmitState();
+                resetTurnstile();
                 showAlert('error', 'İstek iletilirken bir bağlantı hatası oluştu. Lütfen tekrar deneyin.');
             });
         });
@@ -614,7 +854,19 @@
     /* ==========================================================================
        9) Konfeti Kutlama Efekti (Canvas Confetti)
        ========================================================================== */
+    // Kütüphane yalnızca başarılı gönderimde indirilir
     function fireConfetti() {
+        if (typeof window.confetti === 'function') {
+            burstConfetti();
+        } else if (confettiUrl) {
+            const script = document.createElement('script');
+            script.src = confettiUrl;
+            script.onload = burstConfetti;
+            document.head.appendChild(script);
+        }
+    }
+
+    function burstConfetti() {
         if (typeof window.confetti !== 'function') return;
 
         // Merkezden canlı patlama
@@ -647,5 +899,6 @@
     // Sayfa hazır olduğunda dili uygula ve varsa taslağı yükle
     applyLang(currentLang);
     loadDraft();
+    syncPhone();
     updateCharCount();
 })();

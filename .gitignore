@@ -1,0 +1,22 @@
+# Gizli bilgiler
+.env
+.env.*
+!.env.example
+installed.lock
+
+# Çalışma sırasında oluşan veriler (kişisel veri içerir)
+/storage/*
+!/storage/.htaccess
+!/storage/logs/
+!/storage/cache/
+!/storage/sessions/
+/storage/logs/*
+/storage/cache/*
+/storage/sessions/*
+!/storage/*/.gitkeep
+
+/vendor/
+/node_modules/
+.DS_Store
+.idea/
+.vscode/

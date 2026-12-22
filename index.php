@@ -6,12 +6,6 @@
 
 declare(strict_types=1);
 
-// Sistem henüz kurulmamışsa otomatik kurulum sihirbazına yönlendir
-if (!file_exists(__DIR__ . '/.env') && !file_exists(__DIR__ . '/installed.lock') && file_exists(__DIR__ . '/install.php')) {
-    header('Location: install.php');
-    exit;
-}
-
 // Temel sınıfları dahil et
 require_once __DIR__ . '/src/Config.php';
 require_once __DIR__ . '/src/Security.php';
@@ -20,6 +14,49 @@ require_once __DIR__ . '/src/ContactForm.php';
 use App\Config;
 use App\Security;
 use App\ContactForm;
+
+// Sistem henüz kurulmamışsa otomatik kurulum sihirbazına yönlendir
+if (!file_exists(Config::envPath()) && !file_exists(__DIR__ . '/installed.lock') && file_exists(__DIR__ . '/install.php')) {
+    header('Location: install.php');
+    exit;
+}
+
+/**
+ * Statik dosya adresine sürüm ekler; dosya değişince tarayıcı önbelleği yenilenir
+ */
+function asset(string $path): string
+{
+    return $path . '?v=' . (int)@filemtime(__DIR__ . '/' . $path);
+}
+
+/**
+ * Yanıtı ziyaretçiye hemen iletir; betik arka planda çalışmaya devam eder
+ */
+function finishResponse(): void
+{
+    ignore_user_abort(true);
+
+    if (function_exists('fastcgi_finish_request')) {
+        fastcgi_finish_request();
+    } elseif (function_exists('litespeed_finish_request')) {
+        litespeed_finish_request();
+    } else {
+        // mod_php: gövde uzunluğu bilinirse tarayıcı betiğin bitmesini beklemez
+        // Sıkıştırma modülleri yanıtı betik bitene kadar tuttuğu için bu istekte kapatılır
+        if (function_exists('apache_setenv')) {
+            @apache_setenv('no-gzip', '1');
+            @apache_setenv('no-brotli', '1');
+        }
+        if (!headers_sent() && ob_get_level() === 1 && !ini_get('zlib.output_compression')) {
+            header('Content-Length: ' . ob_get_length());
+            header('Connection: close');
+        }
+        while (ob_get_level() > 0) {
+            ob_end_flush();
+        }
+        flush();
+    }
+}
 
 // Güvenli oturumu başlat ve CSRF belirteci üret
 Security::initSession();
@@ -35,10 +72,16 @@ $subject = '';
 $message = '';
 
 // Turnstile anahtarı (varsa)
-$turnstileSiteKey = Config::get('TURNSTILE_SITE_KEY', '');
+$turnstileSiteKey = (string)Config::get('TURNSTILE_SITE_KEY', '');
+Security::sendHeaders($turnstileSiteKey !== '');
+
+$contactForm = null;
 
 // Form POST edildiğinde
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    if (ob_get_level() === 0) {
+        ob_start();
+    }
     $contactForm = new ContactForm();
     $result = $contactForm->handle($_POST);
 
@@ -49,6 +92,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($isAjax) {
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode($result, JSON_UNESCAPED_UNICODE);
+        finishResponse();
+        $contactForm->runDeferred();
         exit;
     }
 
@@ -57,11 +102,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $successMessage = $result['message'];
     } else {
         $errors = $result['errors'];
-        $fullName = Security::sanitizeString($_POST['fullName'] ?? '');
-        $emailRaw = trim($_POST['email'] ?? '');
-        $phone    = Security::sanitizeString($_POST['phone'] ?? '');
-        $subject  = Security::sanitizeString($_POST['subject'] ?? '');
-        $message  = Security::sanitizeString($_POST['message'] ?? '');
+        $fullName = Security::sanitizeString(Security::input($_POST, 'fullName'));
+        $emailRaw = trim(Security::input($_POST, 'email'));
+        $phone    = Security::sanitizeString(Security::input($_POST, 'phone'));
+        $subject  = Security::sanitizeString(Security::input($_POST, 'subject'));
+        $message  = Security::sanitizeText(Security::input($_POST, 'message'));
     }
 }
 ?>
@@ -72,13 +117,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <title>İletişim</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     
-    <!-- Ana Stil Dosyası -->
-    <link rel="stylesheet" href="assets/css/style.css">
+    <!-- Stil Dosyaları -->
+    <link rel="stylesheet" href="<?php echo asset('assets/vendor/intl-tel-input/css/intlTelInput.min.css'); ?>">
+    <link rel="stylesheet" href="<?php echo asset('assets/css/style.css'); ?>">
 
-    <!-- Uluslararası Telefon Kodu Kütüphanesi -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/intl-tel-input@18/build/css/intlTelInput.css">
-    <script src="https://cdn.jsdelivr.net/npm/intl-tel-input@18/build/js/intlTelInput.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/intl-tel-input@18/build/js/utils.js"></script>
+    <!-- Betikler (kendi sunucumuzdan, sayfa çizimini bekletmeden) -->
+    <script src="<?php echo asset('assets/vendor/intl-tel-input/js/intlTelInput.min.js'); ?>" defer></script>
+    <script src="<?php echo asset('assets/js/app.js'); ?>" defer
+            data-confetti="<?php echo asset('assets/vendor/canvas-confetti/confetti.browser.js'); ?>"
+            data-phone-utils="<?php echo asset('assets/vendor/intl-tel-input/js/utils.js'); ?>"></script>
 
     <?php if (!empty($turnstileSiteKey)): ?>
         <!-- Cloudflare Turnstile Script -->
@@ -160,6 +207,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 type="text"
                 id="fullName"
                 name="fullName"
+                maxlength="<?php echo ContactForm::MAX_LENGTHS['fullName']; ?>"
                 autocomplete="name"
                 value="<?php echo htmlspecialchars($fullName, ENT_QUOTES, 'UTF-8'); ?>"
                 placeholder="Adınızı ve soyadınızı yazın"
@@ -183,6 +231,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 type="email"
                 id="email"
                 name="email"
+                maxlength="<?php echo ContactForm::MAX_LENGTHS['email']; ?>"
                 autocomplete="email"
                 value="<?php echo htmlspecialchars($emailRaw, ENT_QUOTES, 'UTF-8'); ?>"
                 placeholder="ornek@mail.com"
@@ -196,17 +245,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <label for="phone">
                     <span class="label-icon">📞</span>
                     <span class="label-text" data-i18n="label_phone">Telefon Numarası</span>
-                    <span style="font-size:0.75rem; opacity:0.75;" data-i18n="label_optional">(opsiyonel)</span>
+                    <span class="label-optional" data-i18n="label_optional">(opsiyonel)</span>
                 </label>
 
-                <div style="display:flex; align-items:center; gap:8px;">
-                    <span id="countryDisplay" style="font-size:0.78rem; opacity:0.85;">
-                        🇹🇷 Türkiye (+90)
-                    </span>
+                <div class="phone-tools">
+                    <span id="countryDisplay" class="country-display"></span>
 
                     <span class="tooltip"
-                          data-tooltip="+90 5xx xxx xx xx formatında mobil numara yazabilirsiniz."
-                          data-tooltip-en="You can enter a mobile number in +90 5xx xxx xx xx format.">?</span>
+                          data-tooltip="Numaranızı ülke koduyla birlikte yazın. Örn: +90 5xx xxx xx xx"
+                          data-tooltip-en="Enter your number with the country code, e.g. +90 5xx xxx xx xx">?</span>
                 </div>
             </div>
 
@@ -214,11 +261,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 type="tel"
                 id="phone"
                 name="phone"
+                maxlength="<?php echo ContactForm::MAX_LENGTHS['phone']; ?>"
                 autocomplete="tel"
                 value="<?php echo htmlspecialchars($phone, ENT_QUOTES, 'UTF-8'); ?>"
                 placeholder="+90 5xx xxx xx xx"
                 data-i18n-placeholder="ph_phone"
+                aria-describedby="phoneHint"
+                data-default-country="<?php echo Config::defaultCountry(); ?>"
             >
+            <div class="helper phone-helper">
+                <span id="phoneHint" aria-live="polite">Numarayı ülke koduyla yazın, ülkeyi biz bulalım. Örn: 90 → Türkiye, 1 → ABD / Kanada, 49 → Almanya</span>
+                <button type="button" class="phone-fix-btn" id="phoneFixBtn" hidden></button>
+            </div>
         </div>
 
         <div class="field" data-field="subject">
@@ -236,6 +290,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 type="text"
                 id="subject"
                 name="subject"
+                maxlength="<?php echo ContactForm::MAX_LENGTHS['subject']; ?>"
                 autocomplete="subject"
                 value="<?php echo htmlspecialchars($subject, ENT_QUOTES, 'UTF-8'); ?>"
                 placeholder="Mesajınızın konusu"
@@ -259,6 +314,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <textarea
                 id="message"
                 name="message"
+                maxlength="<?php echo ContactForm::MAX_LENGTHS['message']; ?>"
                 autocomplete="off"
                 placeholder="Bize iletmek istediğiniz mesajı yazın..."
                 data-i18n-placeholder="ph_message"
@@ -272,7 +328,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         <div class="field" data-field="ipConsent">
             <div class="field-header">
-                <label for="ipConsent" style="align-items:flex-start;">
+                <label for="ipConsent" class="label-top">
                     <input
                         type="checkbox"
                         id="ipConsent"
@@ -330,11 +386,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </div>
     </div>
 </div>
-
-<!-- Canvas Confetti Efekti Kütüphanesi -->
-<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
-
-<!-- Uygulama JavaScript Mantığı -->
-<script src="assets/js/app.js"></script>
 </body>
 </html>
+<?php
+if ($contactForm !== null) {
+    finishResponse();
+    $contactForm->runDeferred();
+}
