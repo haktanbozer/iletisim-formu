@@ -42,6 +42,11 @@ function finishResponse(): void
         litespeed_finish_request();
     } else {
         // mod_php: gövde uzunluğu bilinirse tarayıcı betiğin bitmesini beklemez
+        // Sıkıştırma modülleri yanıtı betik bitene kadar tuttuğu için bu istekte kapatılır
+        if (function_exists('apache_setenv')) {
+            @apache_setenv('no-gzip', '1');
+            @apache_setenv('no-brotli', '1');
+        }
         if (!headers_sent() && ob_get_level() === 1 && !ini_get('zlib.output_compression')) {
             header('Content-Length: ' . ob_get_length());
             header('Connection: close');
