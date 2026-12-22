@@ -39,7 +39,7 @@ Bu proje, bu eksiklikleri ortadan kaldırmak amacıyla geliştirilmiş **kurumsa
 * **📝 Otomatik Taslak Kaydetme (Autosave):** Kullanıcı mesaj yazarken tarayıcıyı kapatsa bile, geri geldiğinde mesajı `localStorage`'dan otomatik kurtarılır.
 * **🌓 Karanlık / Aydınlık Mod (Dark/Light):** Sistem temasını otomatik algılar ve sağ üstteki butonla manuel değiştirilebilir.
 * **🌐 Çoklu Dil Desteği (TR / EN):** Arayüz, form etiketleri, uyarılar ve KVKK metinleri tek tıkla Türkçe ve İngilizce arasında geçiş yapar.
-* **📞 Uluslararası Telefon Girişi:** `intl-tel-input` kütüphanesiyle dinamik bayrak, ülke kodu ve formatlama sunar.
+* **📞 Uluslararası Telefon Girişi:** Ülkeyi yazılan ülke kodundan bulur (`90` → Türkiye, `1` → ABD / Kanada), o ülkenin hane sınırından fazlasını yazdırmaz ve eksik numarayı uyarır. `intl-tel-input` ve Google `libphonenumber` (Apache 2.0) verisini kullanır; doğrulama verisi yalnızca alan kullanılınca yüklenir.
 * **📜 KVKK / GDPR Aydınlatma Modalı:** 6698 sayılı Kanun standartlarında hazırlanmış, buzlu cam efektli (backdrop blur) açılır aydınlatma metni ve hızlı onaylama.
 
 ---

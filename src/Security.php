@@ -347,7 +347,7 @@ class Security
         }
 
         // Diğer ülkeler: uluslararası (E.164) uzunluk sınırları, ülke kodu 0 ile başlamaz
-        return preg_match('/^[1-9]\d{7,14}$/', $digits) ? '+' . $digits : null;
+        return preg_match('/^[1-9]\d{6,14}$/', $digits) ? '+' . $digits : null;
     }
 
     /**

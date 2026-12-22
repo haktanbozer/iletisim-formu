@@ -124,7 +124,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     <!-- Betikler (kendi sunucumuzdan, sayfa çizimini bekletmeden) -->
     <script src="<?php echo asset('assets/vendor/intl-tel-input/js/intlTelInput.min.js'); ?>" defer></script>
     <script src="<?php echo asset('assets/js/app.js'); ?>" defer
-            data-confetti="<?php echo asset('assets/vendor/canvas-confetti/confetti.browser.js'); ?>"></script>
+            data-confetti="<?php echo asset('assets/vendor/canvas-confetti/confetti.browser.js'); ?>"
+            data-phone-utils="<?php echo asset('assets/vendor/intl-tel-input/js/utils.js'); ?>"></script>
 
     <?php if (!empty($turnstileSiteKey)): ?>
         <!-- Cloudflare Turnstile Script -->

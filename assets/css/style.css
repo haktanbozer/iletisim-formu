@@ -900,6 +900,8 @@ body[data-theme="light"] .modal-footer {
 .country-display { font-size: 0.78rem; opacity: 0.85; }
 .field-header label.label-top { align-items: flex-start; }
 
+.char-count.near-limit { color: #d97706; }
+
 /* Telefon alanı */
 .iti { width: 100%; }
 .phone-helper { flex-wrap: wrap; }
