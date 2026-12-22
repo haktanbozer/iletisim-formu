@@ -323,6 +323,34 @@ class Security
     }
 
     /**
+     * Telefon numarasını "+905321112233" biçimine getirir.
+     *
+     * @return string|null Boş bırakılmışsa (veya yalnızca ülke kodu varsa) '', geçersizse null
+     */
+    public static function normalizePhone(string $phone): ?string
+    {
+        if ($phone === '') {
+            return '';
+        }
+        if (!preg_match('/^[+\d\s\-().]+$/', $phone)) {
+            return null;
+        }
+
+        $digits = preg_replace('/^00/', '', preg_replace('/\D+/', '', $phone));
+        if (strlen($digits) <= 3) {
+            return '';
+        }
+
+        // Türkiye: 10 hane veya 444'lü 7 haneli kurumsal numara
+        if (strpos($digits, '90') === 0) {
+            return preg_match('/^90(?:[2-9]\d{9}|444\d{4})$/', $digits) ? '+' . $digits : null;
+        }
+
+        // Diğer ülkeler: uluslararası (E.164) uzunluk sınırları, ülke kodu 0 ile başlamaz
+        return preg_match('/^[1-9]\d{7,14}$/', $digits) ? '+' . $digits : null;
+    }
+
+    /**
      * Cloudflare Turnstile token doğrulaması (Opsiyonel)
      */
     public static function verifyTurnstile(?string $turnstileToken, string $secretKey, string $ip): bool

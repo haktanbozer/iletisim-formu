@@ -899,3 +899,19 @@ body[data-theme="light"] .modal-footer {
 .phone-tools { display: flex; align-items: center; gap: 8px; }
 .country-display { font-size: 0.78rem; opacity: 0.85; }
 .field-header label.label-top { align-items: flex-start; }
+
+/* Telefon alanı */
+.iti { width: 100%; }
+.phone-helper { flex-wrap: wrap; }
+.phone-fix-btn {
+    background: rgba(56, 189, 248, 0.15);
+    border: 1px solid rgba(56, 189, 248, 0.6);
+    border-radius: 999px;
+    color: inherit;
+    cursor: pointer;
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 4px 12px;
+}
+.phone-fix-btn:hover { background: rgba(56, 189, 248, 0.3); }
+.phone-fix-btn[hidden] { display: none; }

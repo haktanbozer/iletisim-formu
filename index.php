@@ -253,8 +253,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     </span>
 
                     <span class="tooltip"
-                          data-tooltip="+90 5xx xxx xx xx formatında mobil numara yazabilirsiniz."
-                          data-tooltip-en="You can enter a mobile number in +90 5xx xxx xx xx format.">?</span>
+                          data-tooltip="Numaranızı ülke koduyla yazın. Türkiye için: 90 5xx xxx xx xx"
+                          data-tooltip-en="Enter your number with the country code. For Türkiye: 90 5xx xxx xx xx">?</span>
                 </div>
             </div>
 
@@ -267,7 +267,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 value="<?php echo htmlspecialchars($phone, ENT_QUOTES, 'UTF-8'); ?>"
                 placeholder="+90 5xx xxx xx xx"
                 data-i18n-placeholder="ph_phone"
+                aria-describedby="phoneHint"
             >
+            <div class="helper phone-helper">
+                <span id="phoneHint" aria-live="polite">Numarayı ülke koduyla yazın, ülkeyi biz bulalım. Örn: 90 → Türkiye, 1 → ABD / Kanada, 49 → Almanya</span>
+                <button type="button" class="phone-fix-btn" id="phoneFixBtn" data-i18n="phone_fix" hidden>Türkiye numarası mı? +90 ekle</button>
+            </div>
         </div>
 
         <div class="field" data-field="subject">

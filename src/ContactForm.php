@@ -118,11 +118,9 @@ class ContactForm
         }
 
         // Telefon kontrolü (opsiyonel ama girilmişse kontrol edilir)
-        $phoneDigits = preg_replace('/\D+/', '', $phone);
-        if ($phoneDigits !== '' && strlen($phoneDigits) >= 4) {
-            if (!preg_match('/^\+?\d{1,3}[\s\d\-()]{4,}$/', $phone)) {
-                $this->errors[] = 'Geçerli bir telefon numarası girin.';
-            }
+        $phone = Security::normalizePhone($phone);
+        if ($phone === null) {
+            $this->errors[] = 'Geçerli bir telefon numarası girin. Numarayı ülke koduyla yazın (ör. 90 5xx xxx xx xx).';
         }
 
         // Konu kontrolü
